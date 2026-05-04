@@ -1,3 +1,5 @@
+import { WebGLMap } from "./webgl/WebGLMap";
+import { useTrackStore } from "./store";
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -11,9 +13,57 @@ import { MISSION_STEPS } from './mission';
 import { processFighters } from './ai';
 import { useSyncExternalStore } from 'react';
 import BriefingModal from './BriefingModal';
+const DraggableWindow = ({ defaultPos, title, children, className = '' }: { defaultPos: {x: number, y: number}, title: string, children: React.ReactNode, className?: string }) => {
+  const [pos, setPos] = useState(defaultPos);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragRef = useRef({ startX: 0, startY: 0, startPosX: 0, startPosY: 0 });
+
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    setIsDragging(true);
+    dragRef.current = { startX: e.clientX, startY: e.clientY, startPosX: pos.x, startPosY: pos.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.stopPropagation();
+  };
+  
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isDragging) return;
+    setPos({
+      x: dragRef.current.startPosX + (e.clientX - dragRef.current.startX),
+      y: dragRef.current.startPosY + (e.clientY - dragRef.current.startY)
+    });
+    e.stopPropagation();
+  };
+  
+  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    setIsDragging(false);
+    e.currentTarget.releasePointerCapture(e.pointerId);
+    e.stopPropagation();
+  };
+
+  return (
+    <div 
+      className={`absolute pointer-events-auto flex flex-col bg-[#00050A]/95 lg:bg-[#00050A]/80 lg:backdrop-blur-md border border-[#004466] shadow-[0_10px_30px_rgba(0,0,0,0.5)] ${className}`}
+      style={{ left: pos.x, top: pos.y, zIndex: isDragging ? 50 : 40 }}
+    >
+      <div 
+        className="h-6 bg-[#001A26] border-b border-[#004466] flex items-center justify-center px-3 cursor-move select-none touch-none hover:bg-[#002B40] transition-colors"
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
+      >
+        <div className="flex gap-1">
+          <div className="w-1 h-1 rounded-full bg-[#00E5FF] opacity-50" />
+          <div className="w-1 h-1 rounded-full bg-[#00E5FF] opacity-50" />
+          <div className="w-1 h-1 rounded-full bg-[#00E5FF] opacity-50" />
+        </div>
+      </div>
+      <div className="flex-1 flex flex-col min-h-0 w-full h-full overflow-hidden">
+        {children}
+      </div>
+    </div>
+  );
+};
 import AfterActionReport from './AfterActionReport';
 
-const nowStore = {
+export const nowStore = {
   now: Date.now(),
   realTime: Date.now(),
   isPaused: false,
@@ -98,475 +148,7 @@ const getZuluTimeStr = (offsetMs: number = 0) => {
   return now.toISOString().substring(11, 19) + 'Z';
 };
 
-const MissileVector = React.memo(({ interceptor, track, color, cameraZoom, showTti }: { interceptor: any, track: Track, color: string, cameraZoom: number, showTti: boolean }) => {
-  const lastSweepTime = useTrackStore(state => state.lastSweepTime);
-  
-  const speedLeaderRef = useRef<SVGLineElement>(null);
-  const headGroupRef = useRef<SVGGElement>(null);
-  const textRef = useRef<SVGTextElement>(null);
-
-  useEffect(() => {
-    return nowStore.subscribeTime(() => {
-      const currentSimTime = nowStore.now;
-      const elapsedSinceLaunch = currentSimTime - interceptor.engagementTime;
-      
-      if (elapsedSinceLaunch < 0) return;
-
-      const progress = Math.min(1, Math.max(0, elapsedSinceLaunch / interceptor.interceptDuration));
-      const elapsedSinceLastSweep = (currentSimTime - lastSweepTime) / 1000;
-      const smoothTti = Math.max(0, interceptor.interceptTtl - elapsedSinceLastSweep);
-
-      if (progress >= 1) {
-        if (speedLeaderRef.current) speedLeaderRef.current.style.display = 'none';
-        if (headGroupRef.current) headGroupRef.current.style.display = 'none';
-        if (textRef.current) textRef.current.style.display = 'none';
-        return;
-      }
-
-      const startX = interceptor.launchPos.x;
-      const startY = interceptor.launchPos.y;
-
-      const rad = track.hdg * Math.PI / 180;
-      const sinH = Math.sin(rad);
-      const cosH = Math.cos(rad);
-      const spdNmSec = track.spd / 3600;
-
-      const currentTargetX = track.x + sinH * (spdNmSec * elapsedSinceLastSweep);
-      const currentTargetY = track.y - cosH * (spdNmSec * elapsedSinceLastSweep);
-
-      const remainingTimeSecs = Math.max(0, (interceptor.interceptDuration - elapsedSinceLaunch) / 1000);
-      const totalTimeFromLastSweep = elapsedSinceLastSweep + remainingTimeSecs;
-      const expectedInterceptX = track.x + sinH * (spdNmSec * totalTimeFromLastSweep);
-      const expectedInterceptY = track.y - cosH * (spdNmSec * totalTimeFromLastSweep);
-
-      const visualProgress = Math.pow(progress, 0.8);
-      let missileX = startX + (expectedInterceptX - startX) * visualProgress;
-      let missileY = startY + (expectedInterceptY - startY) * visualProgress;
-
-      const targetLeadX = expectedInterceptX;
-      const targetLeadY = expectedInterceptY;
-
-      if (interceptor.isPkHit === false && progress > 0.85) {
-        const missProgress = (progress - 0.85) / 0.15;
-        const driftX = Math.sin(interceptor.engagementTime) * 2.5 * missProgress;
-        const driftY = Math.cos(interceptor.engagementTime) * 2.5 * missProgress;
-        missileX += driftX;
-        missileY += driftY;
-      }
-
-      const dx = targetLeadX - missileX;
-      const dy = targetLeadY - missileY;
-      
-      // Speed Leader (MIL-STD-2525): Line length represents velocity vector, not distance to target.
-      // E.g. A 10-second predictor line based on current speed.
-      const missileSpeedScale = 0.5; // Visual scalar for the leader line
-      const dirDist = Math.sqrt(dx * dx + dy * dy);
-      const leadX = dirDist > 0 ? missileX + (dx / dirDist) * missileSpeedScale : missileX;
-      const leadY = dirDist > 0 ? missileY + (dy / dirDist) * missileSpeedScale : missileY;
-      
-      if (speedLeaderRef.current) {
-        speedLeaderRef.current.style.display = '';
-        speedLeaderRef.current.setAttribute('x1', missileX.toString());
-        speedLeaderRef.current.setAttribute('y1', missileY.toString());
-        speedLeaderRef.current.setAttribute('x2', leadX.toString());
-        speedLeaderRef.current.setAttribute('y2', leadY.toString());
-        
-        if (interceptor.isPkHit === false && progress > 0.9) {
-          speedLeaderRef.current.setAttribute('opacity', '0.1');
-        } else {
-          speedLeaderRef.current.setAttribute('opacity', '0.6');
-        }
-      }
-
-      if (headGroupRef.current) {
-        headGroupRef.current.style.display = '';
-        const angleDeg = (Math.atan2(dy, dx) * 180 / Math.PI) + 90;
-        headGroupRef.current.setAttribute('transform', `translate(${missileX}, ${missileY}) rotate(${angleDeg})`);
-        headGroupRef.current.setAttribute('opacity', interceptor.isPkHit === false && progress > 0.95 ? '0.5' : '1.0');
-      }
-
-      if (textRef.current && showTti) {
-        if (interceptor.isPkHit === false && progress > 0.9) {
-           textRef.current.style.display = 'none';
-        } else {
-           textRef.current.style.display = '';
-           textRef.current.setAttribute('x', missileX.toString());
-           textRef.current.setAttribute('y', (missileY - (1.2 / cameraZoom)).toString());
-           textRef.current.textContent = `TTI: ${Math.ceil(smoothTti)}s`;
-        }
-      }
-    });
-  }, [interceptor, track, lastSweepTime, cameraZoom, showTti]);
-
-  return (
-    <g>
-      <line ref={speedLeaderRef} stroke={color} strokeWidth={0.2 / cameraZoom} opacity="0.6" style={{ display: 'none' }} />
-      <g ref={headGroupRef} style={{ display: 'none' }}>
-        {/* Simplified Chevron pointing "up" (along its rotated Y axis) */}
-        <path d={`M -${0.3 / cameraZoom} ${0.3 / cameraZoom} L 0 -${0.4 / cameraZoom} L ${0.3 / cameraZoom} ${0.3 / cameraZoom} L 0 0 Z`} fill={color} />
-      </g>
-      {showTti && (
-        <text ref={textRef} fill={color} fontSize={0.7 / cameraZoom} fontFamily="monospace" textAnchor="middle" style={{ textShadow: '1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000', display: 'none' }}></text>
-      )}
-    </g>
-  );
-});
-
-import { useTrackStore } from './store';
-
-const trackSymbolAreEqual = (
-  prevProps: { trackId: string, isHooked: boolean, cameraZoom: number, onStartVectorDrag?: (id: string) => void },
-  nextProps: { trackId: string, isHooked: boolean, cameraZoom: number, onStartVectorDrag?: (id: string) => void }
-) => {
-  if (prevProps.trackId !== nextProps.trackId) return false;
-  if (prevProps.isHooked !== nextProps.isHooked) return false;
-  if (prevProps.cameraZoom !== nextProps.cameraZoom) return false;
-  return true;
-};
-
-const NTDS_SHAPES: Record<string, string> = {
-  FRIEND: "M 4 14 A 8 8 0 0 1 20 14 Z",
-  ASSUMED_FRIEND: "M 4 14 A 8 8 0 0 1 20 14 Z",
-  HOSTILE: "M 4 14 L 12 4 L 20 14 Z",
-  NEUTRAL: "M 4 14 L 4 4 L 20 4 L 20 14 Z",
-  UNKNOWN: "M 4 14 L 4 8 L 8 4 L 16 4 L 20 8 L 20 14 Z",
-  PENDING: "M 4 14 L 4 8 L 8 4 L 16 4 L 20 8 L 20 14 Z",
-  SUSPECT: "M 4 14 L 4 8 L 8 4 L 16 4 L 20 8 L 20 14 Z"
-};
-
-const InterpolatedTrackGroup = React.memo(({ track, lastSweepTime, children, ...props }: any) => {
-  const gRef = useRef<SVGGElement>(null);
-  
-  React.useLayoutEffect(() => {
-    if (!gRef.current) return;
-    const elapsed = (nowStore.now - lastSweepTime) / 1000;
-    const rad = track.hdg * (Math.PI / 180);
-    const smoothX = track.x + Math.sin(rad) * ((track.spd / 3600) * elapsed);
-    const smoothY = track.y - Math.cos(rad) * ((track.spd / 3600) * elapsed);
-    gRef.current.setAttribute('transform', `translate(${smoothX}, ${smoothY})`);
-  }, [track.x, track.y, track.spd, track.hdg, lastSweepTime]);
-
-  useEffect(() => {
-    return nowStore.subscribeTime(() => {
-      if (!gRef.current) return;
-      const elapsed = (nowStore.now - lastSweepTime) / 1000;
-      const rad = track.hdg * (Math.PI / 180);
-      const smoothX = track.x + Math.sin(rad) * ((track.spd / 3600) * elapsed);
-      const smoothY = track.y - Math.cos(rad) * ((track.spd / 3600) * elapsed);
-      gRef.current.setAttribute('transform', `translate(${smoothX}, ${smoothY})`);
-    });
-  }, [track.x, track.y, track.spd, track.hdg, lastSweepTime]);
-
-  return <g ref={gRef} {...props}>{children}</g>;
-});
-
-const InterpolatedPairingLine = React.memo(({ interceptor, track, lastSweepTime, color, cameraZoom, isHooked }: any) => {
-  const lineRef = useRef<SVGLineElement>(null);
-
-  React.useLayoutEffect(() => {
-    if (!lineRef.current) return;
-    const elapsed = (nowStore.now - lastSweepTime) / 1000;
-    const rad = track.hdg * (Math.PI / 180);
-    const smoothX = track.x + Math.sin(rad) * ((track.spd / 3600) * elapsed);
-    const smoothY = track.y - Math.cos(rad) * ((track.spd / 3600) * elapsed);
-    lineRef.current.setAttribute('x2', smoothX.toString());
-    lineRef.current.setAttribute('y2', smoothY.toString());
-  }, [track.x, track.y, track.spd, track.hdg, lastSweepTime]);
-
-  useEffect(() => {
-    return nowStore.subscribeTime(() => {
-      if (!lineRef.current) return;
-      const age = nowStore.now - interceptor.engagementTime;
-      const progress = Math.min(1, Math.max(0, age / interceptor.interceptDuration));
-
-      if (progress >= 1 || (age > 1500 && !isHooked)) {
-         lineRef.current.style.display = 'none';
-         return;
-      }
-      lineRef.current.style.display = '';
-
-      const elapsedSinceLastSweep = (nowStore.now - lastSweepTime) / 1000;
-      const rad = track.hdg * (Math.PI / 180);
-      const spdNmSec = track.spd / 3600;
-      const sinH = Math.sin(rad);
-      const cosH = Math.cos(rad);
-
-      const remainingTimeSecs = Math.max(0, (interceptor.interceptDuration - age) / 1000);
-
-      // Calculate intercept from base track position to prevent double-extrapolation tick
-      const totalTimeFromLastSweep = elapsedSinceLastSweep + remainingTimeSecs;
-      const expectedInterceptX = track.x + sinH * (spdNmSec * totalTimeFromLastSweep);
-      const expectedInterceptY = track.y - cosH * (spdNmSec * totalTimeFromLastSweep);
-
-      // The pairing line should extend from the launch point to the *missile's current position*, 
-      // not all the way to the target, creating a clean "tether" effect.
-      const visualProgress = Math.pow(progress, 0.8);
-      let currentMissileX = interceptor.launchPos.x + (expectedInterceptX - interceptor.launchPos.x) * visualProgress;
-      let currentMissileY = interceptor.launchPos.y + (expectedInterceptY - interceptor.launchPos.y) * visualProgress;
-
-      if (interceptor.isPkHit === false && progress > 0.85) {
-        const missProgress = (progress - 0.85) / 0.15;
-        const driftX = Math.sin(interceptor.engagementTime) * 2.5 * missProgress;
-        const driftY = Math.cos(interceptor.engagementTime) * 2.5 * missProgress;
-        currentMissileX += driftX;
-        currentMissileY += driftY;
-      }
-
-      lineRef.current.setAttribute('x2', currentMissileX.toString());
-      lineRef.current.setAttribute('y2', currentMissileY.toString());    });
-  }, [track.x, track.y, track.spd, track.hdg, lastSweepTime, interceptor.engagementTime, isHooked]);
-
-  return (
-            <line
-              ref={lineRef}
-              x1={interceptor.launchPos.x} y1={interceptor.launchPos.y}
-              stroke={color} strokeWidth={0.08 / cameraZoom} strokeDasharray={`${0.4 / cameraZoom} ${0.6 / cameraZoom}`} opacity="0.6"
-              style={{ display: 'none' }}
-            />  );
-});
-
-const TrackSymbol = React.memo(({ trackId, isHooked, cameraZoom, onStartVectorDrag }: { trackId: string, isHooked: boolean, cameraZoom: number, onStartVectorDrag?: (id: string) => void }) => {
-  const track = useTrackStore(state => state.tracks[trackId]);
-  const lastSweepTime = useTrackStore(state => state.lastSweepTime);
-  const currentSimTime = nowStore.now;
-  
-  if (!track || track.detected === false) return null;
-
-  let color = '#FFFF00'; // Pure Yellow (Pending/Unknown)
-  if (track.type === 'FRIEND') color = '#00FF33'; // Tactical Green
-  else if (track.type === 'ASSUMED_FRIEND' || track.type === 'NEUTRAL') color = '#00FFFF'; // Cyan
-  else if (track.type === 'HOSTILE') color = '#FF0000'; // Pure Red
-  else if (track.type === 'SUSPECT') color = '#FF8800'; // Orange
-
-    // Speed Leader (Velocity Vector)
-    // 10-second predictor line, capped at 4 NM visually to prevent hypersonic TBMs from dominating the screen.
-    const vectorLength = Math.min(4.0, (track.spd / 3600) * 10);
-    const rad = track.hdg * (Math.PI / 180);
-  return (
-        <g className={track.coasting ? 'opacity-50' : 'opacity-100'}>
-          {/* Pairing Lines (Shooter to Target) */}
-          {track.interceptors && track.interceptors.map((interceptor) => (
-            <InterpolatedPairingLine
-              key={`line-${interceptor.id}`}
-              interceptor={interceptor} track={track} lastSweepTime={lastSweepTime}
-              color="#00E5FF" cameraZoom={cameraZoom} isHooked={isHooked}
-            />
-          ))}
-    
-          {/* Missile Vectors & TTI */}
-          {track.interceptors && track.interceptors.map((interceptor) => {
-            const age = currentSimTime - interceptor.engagementTime;
-            const showTti = isHooked || age < 1500;
-            return (
-              <MissileVector key={`missile-${interceptor.id}`} interceptor={interceptor} track={track} color="#00E5FF" cameraZoom={cameraZoom} showTti={showTti} />
-            );
-          })}
-            {/* Track History Breadcrumbs (Discrete radar return dots / DR Trailer) */}
-            {track.history.length > 0 && (
-              <g>
-                {track.history.map((pos, index) => (
-                  <circle
-                    key={`hist-${index}`}
-                    cx={pos.x} cy={pos.y}
-                    r={0.1 / cameraZoom}
-                    fill={color}
-                    opacity={0.45 * Math.pow(1 - index / track.history.length, 1.2)}
-                  />
-                ))}
-              </g>
-            )}      
-      <InterpolatedTrackGroup 
-        track={track} 
-        lastSweepTime={lastSweepTime}
-        className="cursor-pointer pointer-events-auto"
-        onPointerDown={(e: React.PointerEvent) => {
-          if (track.isFighter && isHooked && onStartVectorDrag) {
-            e.currentTarget.setPointerCapture(e.pointerId);
-            e.stopPropagation();
-            onStartVectorDrag(track.id);
-          }
-        }}
-      >
-        {/* Invisible hit target for easier tapping */}
-        <circle cx="0" cy="0" r={(isHooked && track.isFighter) ? 12 / cameraZoom : 4 / cameraZoom} fill="transparent" />
-
-        {isHooked && (
-          <rect x={-0.9 / cameraZoom} y={-0.9 / cameraZoom} width={1.8 / cameraZoom} height={1.8 / cameraZoom} fill="none" stroke="#00FFFF" strokeWidth={0.1 / cameraZoom} opacity="0.6" />
-        )}
-        
-        <line
-          x1={Math.sin(rad) * (0.8 / cameraZoom)} y1={-Math.cos(rad) * (0.8 / cameraZoom)}
-          x2={Math.sin(rad) * (vectorLength + (0.8 / cameraZoom))}
-          y2={-Math.cos(rad) * (vectorLength + (0.8 / cameraZoom))}
-          stroke={color} strokeWidth={0.1 / cameraZoom} opacity="0.4"
-          strokeDasharray={track.coasting ? `${0.5 / cameraZoom} ${0.5 / cameraZoom}` : "none"}
-        />
-        {/* NTDS Air Shapes from lookup (Removed expensive CSS drop-shadow) */}
-        <g transform={`scale(${0.06 / cameraZoom}) translate(-12, -12)`} stroke={color} strokeWidth="3" fill="none" strokeDasharray={track.coasting ? "4 4" : "none"}>
-          <path d={NTDS_SHAPES[track.type] || NTDS_SHAPES.UNKNOWN} />
-          {/* MIL-STD-2525 Missile Modifier (Inner Chevron) */}
-          {(track.category === 'TBM' || track.category === 'CM' || track.category === 'ROCKET') && (
-            <path d="M 6 15 L 12 7 L 18 15 L 12 12 Z" fill="none" strokeWidth="2" />
-          )}
-        </g>
-
-        {/* On-Glass Data Block with Leader Line */}
-        {isHooked && (
-          <g>
-            {/* Leader Line */}
-            <line x1={0.8 / cameraZoom} y1={0.8 / cameraZoom} x2={1.8 / cameraZoom} y2={1.8 / cameraZoom} stroke={color} strokeWidth={0.05 / cameraZoom} opacity="0.5" />
-            <g transform={`translate(${2.2 / cameraZoom}, ${2.2 / cameraZoom})`}>
-              <text x="0" y="0" fill={color} fontSize={0.7 / cameraZoom} fontFamily="monospace" fontWeight="bold" style={{ textShadow: '1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000' }}>{track.threatName || track.id}</text>
-              <text x="0" y={1.0 / cameraZoom} fill={color} fontSize={0.7 / cameraZoom} fontFamily="monospace" style={{ textShadow: '1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000' }}>{track.alt >= 18000 ? `FL${Math.round(track.alt/100)}` : `${Math.round(track.alt)} FT`} / {Math.round(track.spd).toString().padStart(3, '0')}</text>
-              <text x="0" y={2.0 / cameraZoom} fill={color} fontSize={0.7 / cameraZoom} fontFamily="monospace" style={{ textShadow: '1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000' }}>TQ: {track.tq} {track.coasting ? 'CST' : ''}</text>
-            </g>
-          </g>
-        )}
-      </InterpolatedTrackGroup>
-    </g>
-  );
-}, trackSymbolAreEqual);
-
-const StaticMapBackground = React.memo(({ cameraZoom }: { cameraZoom: number }) => (
-  <>
-    {/* Base Grid */}
-    <pattern id="grid" width="5" height="5" patternUnits="userSpaceOnUse">
-      <path d="M 5 0 L 0 0 0 5" fill="none" stroke="#001A26" strokeWidth={0.05 / cameraZoom}/>
-    </pattern>
-    <rect x="-500" y="-500" width="1000" height="1000" fill="url(#grid)" />
-
-    {/* Regional Borders (Oman / UAE) */}
-    {/* Musandam Border (~50 NM North/East of Dubai, connecting East/West coasts) */}
-    <path d="M 82,-12 L 108,8" fill="none" stroke="#666666" strokeOpacity="0.8" strokeWidth={0.2 / cameraZoom} strokeDasharray={`${3 / cameraZoom} ${3 / cameraZoom}`} />
-    {/* Southern Border (Hatta region, connecting inland to East coast) */}
-    <path d="M 125,120 L 95,140 L 40,210" fill="none" stroke="#666666" strokeOpacity="0.8" strokeWidth={0.2 / cameraZoom} strokeDasharray={`${3 / cameraZoom} ${3 / cameraZoom}`} />
-    <text x="95" y="-5" fill="#666666" fontSize={0.8 / cameraZoom} fontFamily="monospace" opacity="0.8" transform="rotate(30 95 -5)">OMAN (MUSANDAM)</text>
-    <text x="60" y="160" fill="#666666" fontSize={1.0 / cameraZoom} fontFamily="monospace" opacity="0.8" transform="rotate(-50 60 160)">OMAN</text>
-
-    {/* UAE Peninsula Coastlines (West Coast / Persian Gulf & East Coast / Gulf of Oman) */}
-    <path 
-      d="M -150,250 
-         L -50,150 
-         L 20,80 
-         L 35,65 
-         L 32,62 L 35,60 L 38,62 L 40,60 
-         L 45,55 
-         L 43,52 L 45,50 L 47,52 L 48,53 
-         L 52,49 
-         L 58,43 
-         L 56,40 L 58,39 L 60,42 
-         L 68,34 
-         L 75,15 
-         L 80,-10 
-         L 85,-40 
-         L 90,-50 
-         L 110,10 
-         L 120,40 
-         L 128,100 
-         L 145,250" 
-            fill="none"
-            stroke="#666666"
-            strokeOpacity="0.6"
-            strokeWidth={0.2 / cameraZoom}
-          />
-      
-          {/* Iranian Coastline (Northern Gulf ~75-80NM from Dubai) */}
-          <path
-            d="M -150,-20
-               L -50,-60
-               L 0,-70
-               L 50,-80
-               L 80,-110
-               L 150,-130"
-            fill="none"
-            stroke="#666666"
-            strokeOpacity="0.4"
-            strokeWidth={0.2 / cameraZoom}    />
-    <text x="-20" y="-80" fill="#666666" fontSize={1.0 / cameraZoom} fontFamily="monospace" opacity="0.8" transform="rotate(-15 -20 -80)">IRAN (MAINLAND)</text>
-    
-    {/* The World Islands (Abstract Polygon) */}
-    <path d="M 51,46 L 53,44 L 55,46 L 53,48 Z" fill="none" stroke="#666666" strokeOpacity="0.5" strokeWidth={0.2 / cameraZoom} />
-
-    {/* Hajar Mountains (Eastern Topo Lines) - Constrained strictly between the coasts */}
-    <g opacity="0.3" stroke="#666666" strokeWidth={0.2 / cameraZoom} fill="none">
-      <path d="M 102,30 Q 100,60 105,80 Q 110,120 115,180" />
-      <path d="M 108,35 Q 105,65 110,85 Q 115,125 120,185" />
-      <path d="M 114,40 Q 110,70 115,90 Q 120,130 125,190" />
-      <text x="110" y="70" fill="#666666" fontSize={0.8 / cameraZoom} fontFamily="monospace" stroke="none" transform="rotate(75 110 70)">HAJAR MOUNTAINS</text>
-    </g>
-
-    {/* Radar Sector (FOV Wedge) - 120 degrees looking North */}
-    <g transform={`translate(${BATTERY_POS.x}, ${BATTERY_POS.y})`} opacity="0.4">
-      <path d="M 0 0 L -43.3 -75 A 86.6 86.6 0 0 1 43.3 -75 Z" fill="#00FFFF" fillOpacity="0.01" stroke="#00FFFF" strokeWidth={0.05 / cameraZoom} strokeDasharray={`${1 / cameraZoom} ${2 / cameraZoom}`} />
-      <line x1="0" y1="0" x2="0" y2="-86.6" stroke="#00FFFF" strokeWidth={0.05 / cameraZoom} strokeDasharray={`${2 / cameraZoom} ${2 / cameraZoom}`} opacity="0.3" /> {/* PTL */}
-    </g>
-
-    {/* Concentric Range Rings & Azimuth Lines */}
-    <g transform={`translate(${BATTERY_POS.x}, ${BATTERY_POS.y})`} stroke="#002B40" strokeWidth={0.1 / cameraZoom} opacity="0.4">
-      {/* Azimuth Lines every 30 degrees */}
-      {[0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].map(deg => (
-        <line key={`az-${deg}`} x1="0" y1="0" x2={Math.sin(deg * Math.PI / 180) * 150} y2={-Math.cos(deg * Math.PI / 180) * 150} />
-      ))}
-      {/* Range Rings: 10NM, 20NM, 50NM, 100NM */}
-      <circle cx="0" cy="0" r="10" fill="none" />
-      <text x="1.5" y="-10" fill="#00E5FF" fontSize={1.5 / cameraZoom} fontFamily="monospace" fontWeight="bold" opacity="0.7" style={{ textShadow: '1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000' }} textAnchor="start" alignmentBaseline="middle">10NM</text>
-      <circle cx="0" cy="0" r="20" fill="none" />
-      <text x="1.5" y="-20" fill="#00E5FF" fontSize={1.5 / cameraZoom} fontFamily="monospace" fontWeight="bold" opacity="0.7" style={{ textShadow: '1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000' }} textAnchor="start" alignmentBaseline="middle">20NM</text>
-      <circle cx="0" cy="0" r="50" fill="none" />
-      <text x="1.5" y="-50" fill="#00E5FF" fontSize={1.5 / cameraZoom} fontFamily="monospace" fontWeight="bold" opacity="0.7" style={{ textShadow: '1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000' }} textAnchor="start" alignmentBaseline="middle">50NM</text>
-      <circle cx="0" cy="0" r="100" fill="none" strokeDasharray={`${0.5 / cameraZoom} ${0.5 / cameraZoom}`} />
-      <text x="1.5" y="-100" fill="#00E5FF" fontSize={1.5 / cameraZoom} fontFamily="monospace" fontWeight="bold" opacity="0.7" style={{ textShadow: '1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000' }} textAnchor="start" alignmentBaseline="middle">100NM</text>
-    </g>
-
-    {/* Bullseye Reference Point */}
-    <g transform={`translate(${BULLSEYE_POS.x}, ${BULLSEYE_POS.y})`}>
-      <circle cx="0" cy="0" r="1.5" fill="none" stroke="#00FFFF" strokeWidth={0.2 / cameraZoom} />
-      <circle cx="0" cy="0" r="0.2" fill="#00FFFF" />
-      <line x1="-2" y1="0" x2="2" y2="0" stroke="#00FFFF" strokeWidth={0.2 / cameraZoom} />
-      <line x1="0" y1="-2" x2="0" y2="2" stroke="#00FFFF" strokeWidth={0.2 / cameraZoom} />
-      <text x="2.5" y="0.5" fill="#00FFFF" fontSize={0.6 / cameraZoom} fontFamily="monospace" opacity="0.8">BULLSEYE</text>
-    </g>
-
-    {/* Battery Position */}
-    <g transform={`translate(${BATTERY_POS.x}, ${BATTERY_POS.y})`}>
-      <rect x={-0.5 / cameraZoom} y={-0.5 / cameraZoom} width={1 / cameraZoom} height={1 / cameraZoom} fill="#00FFFF" />
-      <text x={1.5 / cameraZoom} y={0.5 / cameraZoom} fill="#00FFFF" fontSize={0.8 / cameraZoom} fontFamily="monospace" opacity="0.8">BATTERY</text>
-      
-      {/* WEZ Rings */}
-      <circle cx="0" cy="0" r="35" fill="none" stroke="#FF0000" strokeWidth={0.1 / cameraZoom} strokeDasharray={`${0.2 / cameraZoom} ${0.2 / cameraZoom}`} />
-      <text x="0" y="-35.5" fill="#FF0000" fontSize={0.6 / cameraZoom} textAnchor="middle" opacity="0.5">IRON DOME WEZ</text>
-      <circle cx="0" cy="0" r="40" fill="none" stroke="#FFFF00" strokeWidth={0.1 / cameraZoom} strokeDasharray={`${0.5 / cameraZoom} ${0.5 / cameraZoom}`} />
-      <text x="0" y="-40.5" fill="#FFFF00" fontSize={0.6 / cameraZoom} textAnchor="middle" opacity="0.5">PAC-3 WEZ</text>
-      <circle cx="0" cy="0" r="100" fill="none" stroke="#FF00FF" strokeWidth={0.1 / cameraZoom} strokeDasharray={`${1 / cameraZoom} ${1 / cameraZoom}`} />
-      <text x="0" y="-98" fill="#FF00FF" fontSize={0.6 / cameraZoom} textAnchor="middle" opacity="0.5">THAAD WEZ</text>
-    </g>
-  </>
-));
-
-const DefendedAssets = React.memo(({ cameraZoom }: { cameraZoom: number }) => {
-  const assets = useTrackStore(state => state.assets);
-  
-  return (
-  <>
-    {Object.values(assets).map(asset => {
-      const color = '#00E5FF';
-      return (
-      <g key={asset.id} transform={`translate(${asset.x}, ${asset.y})`}>
-        <rect x={-0.8 / cameraZoom} y={-0.8 / cameraZoom} width={1.6 / cameraZoom} height={1.6 / cameraZoom} fill={'none'} fillOpacity={1} stroke={color} strokeWidth={0.2 / cameraZoom} />
-        <text x={1.2 / cameraZoom} y={0.5 / cameraZoom} fill={color} fontSize={0.6 / cameraZoom} fontFamily="monospace" opacity={0.7}>
-          {asset.name}
-        </text>
-        {asset.hasCram && (
-          <>
-            <circle cx="0" cy="0" r="2.5" fill="none" stroke="#00E5FF" strokeWidth={0.1 / cameraZoom} strokeDasharray={`${0.2 / cameraZoom} ${0.2 / cameraZoom}`} opacity="0.5" />
-            <text x="0" y="-2.8" fill="#00E5FF" fontSize={0.5 / cameraZoom} fontFamily="monospace" opacity="0.5" textAnchor="middle">C-RAM</text>
-          </>
-        )}
-      </g>
-    )})}
-  </>
-)});
-
+// Deleted SVG Components
 const TrackSummaryTable = React.memo(({ hookedTrackIds, setHookedTrackIds, filters, setFilters }: { hookedTrackIds: string[], setHookedTrackIds: React.Dispatch<React.SetStateAction<string[]>>, filters: any, setFilters: React.Dispatch<React.SetStateAction<any>> }) => {
   const tracksMap = useTrackStore(state => state.tracks);
   const tracks = useMemo(() => Object.values(tracksMap).filter(t => {
@@ -1020,154 +602,8 @@ const Tote = React.memo(({ hookedTrackIds, masterWarning, vectoringTrackId, setV
   );
 });
 
-const FighterWaypoints = React.memo(({ cameraZoom, setDraggingWaypointId }: { cameraZoom: number, setDraggingWaypointId: (id: string | null) => void }) => {
-  const tracksMap = useTrackStore(state => state.tracks);
-  const trackIds = useTrackStore(state => state.trackIds);
-  const fighterTracks = useMemo(() => trackIds.map(id => tracksMap[id]).filter(t => t.isFighter), [tracksMap, trackIds]);
-
-  return (
-    <>
-      {fighterTracks.map(t => (
-        <g key={`wp-${t.id}`}>
-                    {t.targetWaypoint && (
-                      <line
-                        x1={t.x} y1={t.y}
-                        x2={t.targetWaypoint.x} y2={t.targetWaypoint.y}
-                        stroke={t.isRTB ? "#FFCC00" : "#00E5FF"}
-                        strokeWidth={0.08 / cameraZoom}
-                        strokeDasharray={`${0.4 / cameraZoom} ${0.6 / cameraZoom}`}
-                        opacity="0.3"
-                      />
-                    )}
-          {t.patrolWaypoint && !t.isRTB && (
-            <g>
-              <circle 
-                cx={t.patrolWaypoint.x} cy={t.patrolWaypoint.y} 
-                r={2 / cameraZoom} 
-                fill="transparent" 
-                className="cursor-move pointer-events-auto"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  setDraggingWaypointId(t.id);
-                }}
-              />
-              <g transform={`translate(${t.patrolWaypoint.x}, ${t.patrolWaypoint.y})`} pointerEvents="none">
-                <line x1={-0.8 / cameraZoom} y1={0} x2={0.8 / cameraZoom} y2={0} stroke="#00E5FF" strokeWidth={0.2 / cameraZoom} />
-                <line x1={0} y1={-0.8 / cameraZoom} x2={0} y2={0.8 / cameraZoom} stroke="#00E5FF" strokeWidth={0.2 / cameraZoom} />
-              </g>
-            </g>
-          )}
-
-          {t.isRTB && t.targetWaypoint && (
-            <text x={t.x + 1} y={t.y - 1} fill="#FFCC00" fontSize={0.7 / cameraZoom} fontFamily="monospace" fontWeight="bold">
-              RTB
-            </text>
-          )}
-        </g>
-      ))}
-    </>
-  );
-});
-
-const DraggableWindow = ({ defaultPos, title, children, className = '' }: { defaultPos: {x: number, y: number}, title: string, children: React.ReactNode, className?: string }) => {
-  const [pos, setPos] = useState(defaultPos);
-  const [isDragging, setIsDragging] = useState(false);
-  const dragRef = useRef({ startX: 0, startY: 0, startPosX: 0, startPosY: 0 });
-
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    setIsDragging(true);
-    dragRef.current = { startX: e.clientX, startY: e.clientY, startPosX: pos.x, startPosY: pos.y };
-    e.currentTarget.setPointerCapture(e.pointerId);
-    e.stopPropagation();
-  };
-  
-  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isDragging) return;
-    setPos({
-      x: dragRef.current.startPosX + (e.clientX - dragRef.current.startX),
-      y: dragRef.current.startPosY + (e.clientY - dragRef.current.startY)
-    });
-    e.stopPropagation();
-  };
-  
-  const onPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    setIsDragging(false);
-    e.currentTarget.releasePointerCapture(e.pointerId);
-    e.stopPropagation();
-  };
-
-  return (
-    <div 
-      className={`absolute pointer-events-auto flex flex-col bg-[#00050A]/95 lg:bg-[#00050A]/80 lg:backdrop-blur-md border border-[#004466] shadow-[0_10px_30px_rgba(0,0,0,0.5)] ${className}`}
-      style={{ left: pos.x, top: pos.y, zIndex: isDragging ? 50 : 40 }}
-    >
-      <div 
-        className="h-6 bg-[#001A26] border-b border-[#004466] flex items-center justify-center px-3 cursor-move select-none touch-none hover:bg-[#002B40] transition-colors"
-        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp}
-      >
-        <div className="flex gap-1">
-          <div className="w-1 h-1 rounded-full bg-[#00E5FF] opacity-50" />
-          <div className="w-1 h-1 rounded-full bg-[#00E5FF] opacity-50" />
-          <div className="w-1 h-1 rounded-full bg-[#00E5FF] opacity-50" />
-        </div>
-      </div>
-      <div className="flex-1 flex flex-col min-h-0 w-full h-full overflow-hidden">
-        {children}
-      </div>
-    </div>
-  );
-};
-
-const GhostVectorLine = React.memo(({ vectoringTrackId, cameraZoom }: { vectoringTrackId: string, cameraZoom: number }) => {
-  const track = useTrackStore(state => state.tracks[vectoringTrackId]);
-  
-  const lineRef = useRef<SVGLineElement>(null);
-  const crosshairGroupRef = useRef<SVGGElement>(null);
-  
-  useEffect(() => {
-    if (!track) return;
-    return nowStore.subscribeMouse(() => {
-      const mouse = nowStore.getMouseSnapshot();
-      if (mouse.x === 0 && mouse.y === 0) return;
-      if (lineRef.current) {
-        lineRef.current.setAttribute('x2', mouse.x.toString());
-        lineRef.current.setAttribute('y2', mouse.y.toString());
-        lineRef.current.style.display = '';
-      }
-      if (crosshairGroupRef.current) {
-        crosshairGroupRef.current.setAttribute('transform', `translate(${mouse.x}, ${mouse.y})`);
-        crosshairGroupRef.current.style.display = '';
-      }
-    });
-  }, [track]);
-
-  if (!track) return null;
-  const initialMouse = nowStore.getMouseSnapshot();
-  const initX = initialMouse.x || track.x;
-  const initY = initialMouse.y || track.y;
-  const isHidden = initialMouse.x === 0 && initialMouse.y === 0;
-
-  return (
-    <g>
-            <line
-              ref={lineRef}
-              x1={track.x} y1={track.y}
-              x2={initX} y2={initY}
-              stroke="#00E5FF"
-              strokeWidth={0.08 / cameraZoom}
-              strokeDasharray={`${0.4 / cameraZoom} ${0.6 / cameraZoom}`}
-              className="animate-pulse"
-              style={{ display: isHidden ? 'none' : '' }}
-            />      {/* Static Crosshair - No Ping to avoid "errant ghosting" */}
-      <g ref={crosshairGroupRef} transform={`translate(${initX}, ${initY})`} style={{ display: isHidden ? 'none' : '' }}>
-        <line x1={-0.8 / cameraZoom} y1={0} x2={0.8 / cameraZoom} y2={0} stroke="#00E5FF" strokeWidth={0.1 / cameraZoom} />
-        <line x1={0} y1={-0.8 / cameraZoom} x2={0} y2={0.8 / cameraZoom} stroke="#00E5FF" strokeWidth={0.1 / cameraZoom} />
-        <circle r={0.5 / cameraZoom} fill="none" stroke="#00E5FF" strokeWidth={0.1 / cameraZoom} opacity="0.5" />
-      </g>
-    </g>
-  );
-});
-
+// Deleted FighterWaypoints
+// Deleted GhostVectorLine
 export default function App() {
   const trackIds = useTrackStore(state => state.trackIds);
   const addTracks = useTrackStore(state => state.addTracks);
@@ -1982,6 +1418,45 @@ export default function App() {
     }
 
     if (activePointers.current.size === 1) {
+      const CLICK_RADIUS = Math.max(3.5, 6000 / (window.innerWidth * camera.zoom));
+      const CLICK_RADIUS_SQ = CLICK_RADIUS * CLICK_RADIUS;
+      const state = useTrackStore.getState();
+      const elapsed = (nowStore.now - state.lastSweepTime) / 1000;
+      
+      let foundWaypoint = false;
+      for (const t of state.getAllTracks()) {
+        if (t.isFighter && t.targetWaypoint) {
+          const distToWp = calculateRangeSq(t.targetWaypoint.x, t.targetWaypoint.y, coords.x, coords.y, 0, 0);
+          if (distToWp <= CLICK_RADIUS_SQ) {
+            setDraggingWaypointId(t.id);
+            foundWaypoint = true;
+            break;
+          }
+        }
+      }
+      if (foundWaypoint) {
+         return; // Let the pointer events continue so handlePointerMove drags it
+      }
+      
+      let foundVectorDrag = false;
+      for (const id of hookedTrackIds) {
+        const t = state.tracks[id];
+        if (t && t.isFighter) {
+          const radOld = t.hdg * (Math.PI / 180);
+          const smoothX = t.x + Math.sin(radOld) * ((t.spd / 3600) * elapsed);
+          const smoothY = t.y - Math.cos(radOld) * ((t.spd / 3600) * elapsed);
+          const distToBody = calculateRangeSq(smoothX, smoothY, coords.x, coords.y, 0, 0);
+          if (distToBody <= CLICK_RADIUS_SQ * 9) {
+             setVectoringTrackId(t.id);
+             foundVectorDrag = true;
+             break;
+          }
+        }
+      }
+      if (foundVectorDrag) {
+          return;
+      }
+
       if (e.shiftKey) {
         setIsSelecting(true);
         setSelectionPolygon([{ x: coords.x, y: coords.y }]);
@@ -2183,6 +1658,7 @@ export default function App() {
         const elapsed = (nowStore.now - lastSweepTime) / 1000;
         // Drastically increase hit target for single taps to make it forgiving
         const CLICK_RADIUS = Math.max(3.5, 6000 / (window.innerWidth * camera.zoom));
+        const CLICK_RADIUS_SQ = CLICK_RADIUS * CLICK_RADIUS;
 
         const nearbyTracks = useTrackStore.getState().getAllTracks()
           .filter(t => t.detected !== false)
@@ -2194,7 +1670,7 @@ export default function App() {
             const dist = calculateRangeSq(smoothX, smoothY, coords.x, coords.y, 0, 0);
             return { track: t, dist };
           })
-          .filter(item => item.dist <= CLICK_RADIUS)
+          .filter(item => item.dist <= CLICK_RADIUS_SQ)
           .sort((a, b) => a.dist - b.dist)
           .map(item => item.track);
 
@@ -2548,97 +2024,17 @@ export default function App() {
         onWheel={handleWheel}
         style={{ cursor: vectoringTrackId ? 'crosshair' : (isDragging ? (isSelecting ? 'crosshair' : 'grabbing') : 'grab') }}
       >
-        <svg 
-          className="absolute inset-0 w-full h-full opacity-80" 
-          viewBox={`${camera.x - 50 / camera.zoom} ${camera.y - 50 / camera.zoom} ${100 / camera.zoom} ${100 / camera.zoom}`} 
-          preserveAspectRatio="xMidYMid slice"
-        >
-          
-          <StaticMapBackground cameraZoom={camera.zoom} />
-          <DefendedAssets cameraZoom={camera.zoom} />
-
-          <FighterWaypoints cameraZoom={camera.zoom} setDraggingWaypointId={setDraggingWaypointId} />
-
-          {/* Render Ghost Vector Line */}
-          {vectoringTrackId && <GhostVectorLine vectoringTrackId={vectoringTrackId} cameraZoom={camera.zoom} />}
-
-          {/* Render Splashes */}
-          {splashes.map((s: any) => (
-            <g key={s.id} transform={`translate(${s.x}, ${s.y})`}>
-              {s.isCrash ? (
-                <>
-                  <line x1={-1.5 / camera.zoom} y1={-1.5 / camera.zoom} x2={1.5 / camera.zoom} y2={1.5 / camera.zoom} stroke="#FF0033" strokeWidth={0.4 / camera.zoom} />
-                  <line x1={1.5 / camera.zoom} y1={-1.5 / camera.zoom} x2={-1.5 / camera.zoom} y2={1.5 / camera.zoom} stroke="#FF0033" strokeWidth={0.4 / camera.zoom} />
-                  <circle r={2.0 / camera.zoom} fill="none" stroke="#FF0033" strokeWidth={0.2 / camera.zoom} className="animate-ping" style={{ animationIterationCount: 1, animationFillMode: 'forwards' }} />
-                </>
-              ) : (
-                <>
-                  <circle r={0.8 / camera.zoom} fill="none" stroke="#FF0033" strokeWidth={0.2 / camera.zoom} className="animate-ping" style={{ animationIterationCount: 1, animationFillMode: 'forwards' }} />
-                  <line x1={-0.4 / camera.zoom} y1={-0.4 / camera.zoom} x2={0.4 / camera.zoom} y2={0.4 / camera.zoom} stroke="#FF0033" strokeWidth={0.2 / camera.zoom} />
-                  <line x1={0.4 / camera.zoom} y1={-0.4 / camera.zoom} x2={-0.4 / camera.zoom} y2={0.4 / camera.zoom} stroke="#FF0033" strokeWidth={0.2 / camera.zoom} />
-                </>
-              )}
-            </g>
-          ))}
-
-                    {trackIds.map(trackId => {
-                                            const track = useTrackStore.getState().tracks[trackId];
-                                            if (!track) return null;
-                      
-                                            // Filter visibility check (moved out of TrackSymbol to prevent re-renders)
-                                            const isVisible = (
-                                              (filters.showUnknowns || (track.type !== 'UNKNOWN' && track.type !== 'PENDING')) &&
-                                              (filters.showFriends || track.type !== 'FRIEND') &&
-                                              (filters.showNeutrals || (track.type !== 'NEUTRAL' && track.type !== 'ASSUMED_FRIEND')) &&
-                                              (filters.showHostiles || (track.type !== 'HOSTILE' && track.type !== 'SUSPECT'))
-                                            );
-                      
-                                            if (!isVisible && !hookedTrackIds.includes(trackId)) return null;
-                      
-                      // Viewport Culling
-                      const viewBoxWidth = 100 / camera.zoom;
-                      const viewBoxHeight = 100 / camera.zoom;
-                      const left = camera.x - viewBoxWidth / 2 - 10; // 10 NM padding
-                      const right = camera.x + viewBoxWidth / 2 + 10;
-                      const top = camera.y - viewBoxHeight / 2 - 10;
-                      const bottom = camera.y + viewBoxHeight / 2 + 10;
-                      
-                      // Very fast rough bounds check
-                      if (track.x < left || track.x > right || track.y < top || track.y > bottom) {
-                        // Check if it's hooked. We ALWAYS render hooked tracks so their UI doesn't break,
-                        // and we always render fighters so their waypoints work correctly.
-                        if (!hookedTrackIds.includes(trackId) && !track.isFighter) {
-                           // Is it being shot at? If a missile is flying to it, we should render it 
-                           // just in case the missile vector starts on-screen.
-                           const hasActiveInterceptors = track.interceptors && track.interceptors.length > 0;
-                           if (!hasActiveInterceptors) {
-                             return null; 
-                           }
-                        }
-                      }
-
-                      return (
-                        <TrackSymbol 
-                          key={`track-group-${trackId}`} 
-                          trackId={trackId} 
-                          isHooked={hookedTrackIds.includes(trackId)} 
-                          cameraZoom={camera.zoom} 
-                          onStartVectorDrag={setVectoringTrackId}
-                        />
-                      );
-                    })}
-          {/* Render Lasso Selection Polygon */}
-          {selectionPolygon.length > 1 && (
-            <polygon
-              points={selectionPolygon.map(p => `${p.x},${p.y}`).join(' ')}
-              fill="#00FFFF"
-              fillOpacity="0.1"
-              stroke="#00FFFF"
-              strokeWidth={0.2 / camera.zoom}
-              strokeDasharray={`${0.5 / camera.zoom} ${0.5 / camera.zoom}`}
-            />
-          )}
-        </svg>
+        <WebGLMap 
+          camera={camera}
+          hookedTrackIds={hookedTrackIds}
+          filters={filters}
+          batteryPos={BATTERY_POS}
+          bullseyePos={BULLSEYE_POS}
+          defendedAssets={DEFENDED_ASSETS}
+          vectoringTrackId={vectoringTrackId}
+          selectionPolygon={selectionPolygon}
+          splashes={splashes}
+        />
       </div>
 
             {/* --- TOP STATUS BAR --- */}

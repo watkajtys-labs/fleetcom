@@ -23,7 +23,7 @@ interface TrackStore {
   
   // Stat Actions
   incrementInterceptorsFired: (type: string, amount?: number) => void;
-  addLeaker: (assetId?: string) => void;
+  addLeaker: (damage: number, assetId?: string) => void;
   addDefenseCost: (amount: number) => void;
   addEnemyCost: (amount: number) => void;
 
@@ -140,7 +140,7 @@ export const useTrackStore = create<TrackStore>((set, get) => {
       }));
     },
 
-    addLeaker: (assetId) => {
+    addLeaker: (damage, assetId) => {
       set(state => ({
         leakerCount: state.leakerCount + 1
       }));
