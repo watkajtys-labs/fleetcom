@@ -13,6 +13,8 @@ import { useSyncExternalStore } from 'react';
 import BriefingModal from './BriefingModal';
 import AfterActionReport from './AfterActionReport';
 
+import WebGLMap from './WebGLMap';
+import { getTrackAtPoint } from './hitTest';
 const nowStore = {
   now: Date.now(),
   realTime: Date.now(),
@@ -429,12 +431,6 @@ const TrackSymbol = React.memo(({ trackId, isHooked, cameraZoom, onStartVectorDr
 
 const StaticMapBackground = React.memo(({ cameraZoom }: { cameraZoom: number }) => (
   <>
-    {/* Base Grid */}
-    <pattern id="grid" width="5" height="5" patternUnits="userSpaceOnUse">
-      <path d="M 5 0 L 0 0 0 5" fill="none" stroke="#001A26" strokeWidth={0.05 / cameraZoom}/>
-    </pattern>
-    <rect x="-500" y="-500" width="1000" height="1000" fill="url(#grid)" />
-
     {/* Regional Borders (Oman / UAE) */}
     {/* Musandam Border (~50 NM North/East of Dubai, connecting East/West coasts) */}
     <path d="M 82,-12 L 108,8" fill="none" stroke="#666666" strokeOpacity="0.8" strokeWidth={0.2 / cameraZoom} strokeDasharray={`${3 / cameraZoom} ${3 / cameraZoom}`} />
@@ -1904,7 +1900,7 @@ export default function App() {
           const { assetId, trackId, x, y, damage } = e as any;
           const asset = useTrackStore.getState().assets[assetId];
           
-          addLeaker(damage, assetId);
+          addLeaker(assetId);
           
           // Generate a ground splash
           setSplashes(prev => [...prev, { id: `impact-${Date.now()}-${Math.random()}`, x, y, time: Date.now() }]);
@@ -1971,6 +1967,27 @@ export default function App() {
     initialPointerDownRef.current = { x: e.clientX, y: e.clientY };
 
     const coords = getMapCoords(e, e.currentTarget);
+
+    // Hit test for starting vector drag on hooked fighters
+    if (hookedTrackIds.length === 1 && !vectoringTrackId) {
+      const track = useTrackStore.getState().getTrack(hookedTrackIds[0]);
+      if (track && track.isFighter) {
+        const lastSweepTime = useTrackStore.getState().lastSweepTime;
+        const elapsed = (nowStore.now - lastSweepTime) / 1000;
+        const radOld = track.hdg * (Math.PI / 180);
+        const smoothX = track.x + Math.sin(radOld) * ((track.spd / 3600) * elapsed);
+        const smoothY = track.y - Math.cos(radOld) * ((track.spd / 3600) * elapsed);
+        
+        const CLICK_RADIUS = Math.max(3.5, 6000 / (window.innerWidth * camera.zoom));
+        const dist = calculateRangeSq(smoothX, smoothY, coords.x, coords.y, 0, 0);
+        
+        if (dist <= CLICK_RADIUS) {
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setVectoringTrackId(track.id);
+          return;
+        }
+      }
+    }
 
     if (vectoringTrackId) {
       setTracks(current => current.map(t => 
@@ -2548,8 +2565,9 @@ export default function App() {
         onWheel={handleWheel}
         style={{ cursor: vectoringTrackId ? 'crosshair' : (isDragging ? (isSelecting ? 'crosshair' : 'grabbing') : 'grab') }}
       >
+        <WebGLMap camera={camera} hookedTrackIds={hookedTrackIds} filters={filters} nowStore={nowStore} />
         <svg 
-          className="absolute inset-0 w-full h-full opacity-80" 
+          className="absolute inset-0 w-full h-full opacity-80 pointer-events-none" 
           viewBox={`${camera.x - 50 / camera.zoom} ${camera.y - 50 / camera.zoom} ${100 / camera.zoom} ${100 / camera.zoom}`} 
           preserveAspectRatio="xMidYMid slice"
         >
@@ -2580,53 +2598,6 @@ export default function App() {
               )}
             </g>
           ))}
-
-                    {trackIds.map(trackId => {
-                                            const track = useTrackStore.getState().tracks[trackId];
-                                            if (!track) return null;
-                      
-                                            // Filter visibility check (moved out of TrackSymbol to prevent re-renders)
-                                            const isVisible = (
-                                              (filters.showUnknowns || (track.type !== 'UNKNOWN' && track.type !== 'PENDING')) &&
-                                              (filters.showFriends || track.type !== 'FRIEND') &&
-                                              (filters.showNeutrals || (track.type !== 'NEUTRAL' && track.type !== 'ASSUMED_FRIEND')) &&
-                                              (filters.showHostiles || (track.type !== 'HOSTILE' && track.type !== 'SUSPECT'))
-                                            );
-                      
-                                            if (!isVisible && !hookedTrackIds.includes(trackId)) return null;
-                      
-                      // Viewport Culling
-                      const viewBoxWidth = 100 / camera.zoom;
-                      const viewBoxHeight = 100 / camera.zoom;
-                      const left = camera.x - viewBoxWidth / 2 - 10; // 10 NM padding
-                      const right = camera.x + viewBoxWidth / 2 + 10;
-                      const top = camera.y - viewBoxHeight / 2 - 10;
-                      const bottom = camera.y + viewBoxHeight / 2 + 10;
-                      
-                      // Very fast rough bounds check
-                      if (track.x < left || track.x > right || track.y < top || track.y > bottom) {
-                        // Check if it's hooked. We ALWAYS render hooked tracks so their UI doesn't break,
-                        // and we always render fighters so their waypoints work correctly.
-                        if (!hookedTrackIds.includes(trackId) && !track.isFighter) {
-                           // Is it being shot at? If a missile is flying to it, we should render it 
-                           // just in case the missile vector starts on-screen.
-                           const hasActiveInterceptors = track.interceptors && track.interceptors.length > 0;
-                           if (!hasActiveInterceptors) {
-                             return null; 
-                           }
-                        }
-                      }
-
-                      return (
-                        <TrackSymbol 
-                          key={`track-group-${trackId}`} 
-                          trackId={trackId} 
-                          isHooked={hookedTrackIds.includes(trackId)} 
-                          cameraZoom={camera.zoom} 
-                          onStartVectorDrag={setVectoringTrackId}
-                        />
-                      );
-                    })}
           {/* Render Lasso Selection Polygon */}
           {selectionPolygon.length > 1 && (
             <polygon
