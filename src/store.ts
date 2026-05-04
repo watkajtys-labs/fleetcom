@@ -32,6 +32,10 @@ interface TrackStore {
   setWcs: (wcs: 'TIGHT' | 'FREE') => void;
   doctrine: EngagementDoctrine;
   setDoctrine: (doctrineOrUpdater: EngagementDoctrine | ((prev: EngagementDoctrine) => EngagementDoctrine)) => void;
+  inventory: { pac3: number, tamir: number, thaad: number, cram: number };
+  setInventory: (inv: { pac3: number, tamir: number, thaad: number, cram: number } | ((prev: { pac3: number, tamir: number, thaad: number, cram: number }) => { pac3: number, tamir: number, thaad: number, cram: number })) => void;
+  
+  applyTrackDeltas: (updatedTracks: Track[], removedTrackIds: string[], currentSimTime: number) => void;
 }
 
 export const useTrackStore = create<TrackStore>((set, get) => {
@@ -63,6 +67,44 @@ export const useTrackStore = create<TrackStore>((set, get) => {
     setDoctrine: (doctrineOrUpdater) => set(state => ({
       doctrine: typeof doctrineOrUpdater === 'function' ? doctrineOrUpdater(state.doctrine) : doctrineOrUpdater
     })),
+    inventory: { pac3: 32, tamir: 120, thaad: 8, cram: 999 },
+    setInventory: (inventoryOrUpdater) => set(state => ({
+      inventory: typeof inventoryOrUpdater === 'function' ? inventoryOrUpdater(state.inventory) : inventoryOrUpdater
+    })),
+
+    applyTrackDeltas: (updatedTracks, removedTrackIds, currentSimTime) => {
+      set((state) => {
+        const newMap = { ...state.tracks };
+        let newIds = [...state.trackIds];
+        let changed = false;
+
+        if (removedTrackIds.length > 0) {
+          const removedSet = new Set(removedTrackIds);
+          removedTrackIds.forEach(id => {
+            if (newMap[id]) {
+              delete newMap[id];
+              changed = true;
+            }
+          });
+          newIds = newIds.filter(id => !removedSet.has(id));
+        }
+
+        if (updatedTracks.length > 0) {
+          updatedTracks.forEach(t => {
+            if (!newMap[t.id]) {
+              newIds.push(t.id);
+            }
+            newMap[t.id] = t;
+          });
+          changed = true;
+        }
+
+        if (changed || currentSimTime !== state.lastSweepTime) {
+          return { tracks: newMap, trackIds: newIds, lastSweepTime: currentSimTime };
+        }
+        return state;
+      });
+    },
 
     setTracks: (updater, currentSimTime) => {
       set((state) => {

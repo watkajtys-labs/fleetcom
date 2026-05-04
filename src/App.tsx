@@ -567,16 +567,43 @@ const DefendedAssets = React.memo(({ cameraZoom }: { cameraZoom: number }) => {
   </>
 )});
 
+const TrackRow = React.memo(({ id, isHooked, toggleHook, filters }: { id: string, isHooked: boolean, toggleHook: (id: string) => void, filters: any }) => {
+  const t = useTrackStore(state => state.tracks[id]);
+
+  if (!t || t.detected === false) return null;
+  if (!filters.showUnknowns && (t.type === 'UNKNOWN' || t.type === 'PENDING')) return null;
+  if (!filters.showFriends && t.type === 'FRIEND') return null;
+  if (!filters.showNeutrals && (t.type === 'NEUTRAL' || t.type === 'ASSUMED_FRIEND')) return null;
+  if (!filters.showHostiles && (t.type === 'HOSTILE' || t.type === 'SUSPECT')) return null;
+
+  const range = calculateRangeSq(t.x, t.y, BATTERY_POS.x, BATTERY_POS.y, t.alt, 0).toFixed(1);
+  
+  let typeColor = 'text-[#FFFF00]';
+  if (t.type === 'FRIEND') typeColor = 'text-[#00FF33]';
+  if (t.type === 'ASSUMED_FRIEND' || t.type === 'NEUTRAL') typeColor = 'text-[#00FFFF]';
+  if (t.type === 'HOSTILE') typeColor = 'text-[#FF0000]';
+  if (t.type === 'SUSPECT') typeColor = 'text-[#FF8800]';
+
+  return (
+    <tr 
+      className={`cursor-pointer hover:bg-[#001A26] transition-colors ${isHooked ? 'bg-[#002B40] outline outline-1 outline-[#00E5FF]' : ''} ${t.coasting ? 'opacity-50' : ''}`}
+      onClick={() => toggleHook(t.id)}
+    >
+      <td className="py-2 px-3 font-bold text-[#00E5FF] truncate">{t.id}</td>
+      <td className={`py-2 px-2 font-bold ${typeColor} truncate`}>{t.threatName ? t.threatName.substring(0, 4).toUpperCase() : t.type.substring(0, 4)}</td>
+      <td className="py-2 px-2 text-[#00E5FF] truncate">{t.category}</td>
+      <td className="py-2 px-2 text-[#00E5FF] text-right tabular-nums">{range.padStart(4, '0')}</td>
+      <td className="py-2 px-3 text-[#00E5FF] text-right tabular-nums">{t.alt >= 18000 ? `FL${Math.round(t.alt/100)}` : `${Math.round(t.alt)} FT`}</td>
+    </tr>
+  );
+});
+
 const TrackSummaryTable = React.memo(({ hookedTrackIds, setHookedTrackIds, filters, setFilters }: { hookedTrackIds: string[], setHookedTrackIds: React.Dispatch<React.SetStateAction<string[]>>, filters: any, setFilters: React.Dispatch<React.SetStateAction<any>> }) => {
-  const tracksMap = useTrackStore(state => state.tracks);
-  const tracks = useMemo(() => Object.values(tracksMap).filter(t => {
-    if (t.detected === false) return false;
-    if (!filters.showUnknowns && (t.type === 'UNKNOWN' || t.type === 'PENDING')) return false;
-    if (!filters.showFriends && t.type === 'FRIEND') return false;
-    if (!filters.showNeutrals && (t.type === 'NEUTRAL' || t.type === 'ASSUMED_FRIEND')) return false;
-    if (!filters.showHostiles && (t.type === 'HOSTILE' || t.type === 'SUSPECT')) return false;
-    return true;
-  }), [tracksMap, filters]);
+  const trackIds = useTrackStore(state => state.trackIds);
+
+  const toggleHook = useCallback((id: string) => {
+    setHookedTrackIds(prev => prev.includes(id) ? prev.filter(tid => tid !== id) : [id]);
+  }, [setHookedTrackIds]);
 
   return (
     <aside className="flex-1 bg-[#001A26]/20 lg:backdrop-blur-md border border-[#002B40] flex flex-col min-h-0">
@@ -615,35 +642,15 @@ const TrackSummaryTable = React.memo(({ hookedTrackIds, setHookedTrackIds, filte
             </tr>
           </thead>
           <tbody className="divide-y divide-[#001A26]">
-            {tracks.map(t => {
-              const range = calculateRangeSq(t.x, t.y, BATTERY_POS.x, BATTERY_POS.y, t.alt, 0).toFixed(1);
-              const isHooked = hookedTrackIds.includes(t.id);
-              let typeColor = 'text-[#FFFF00]';
-              if (t.type === 'FRIEND') typeColor = 'text-[#00FF33]';
-              if (t.type === 'ASSUMED_FRIEND' || t.type === 'NEUTRAL') typeColor = 'text-[#00FFFF]';
-              if (t.type === 'HOSTILE') typeColor = 'text-[#FF0000]';
-              if (t.type === 'SUSPECT') typeColor = 'text-[#FF8800]';
-
-              return (
-                <tr 
-                  key={t.id} 
-                  className={`cursor-pointer hover:bg-[#001A26] transition-colors ${isHooked ? 'bg-[#002B40] outline outline-1 outline-[#00E5FF]' : ''} ${t.coasting ? 'opacity-50' : ''}`}
-                  onClick={() => {
-                    setHookedTrackIds(prev => 
-                      prev.includes(t.id) 
-                        ? prev.filter(tid => tid !== t.id) 
-                        : [t.id]
-                    );
-                  }}
-                >
-                  <td className="py-2 px-3 font-bold text-[#00E5FF] truncate">{t.id}</td>
-                  <td className={`py-2 px-2 font-bold ${typeColor} truncate`}>{t.threatName ? t.threatName.substring(0, 4).toUpperCase() : t.type.substring(0, 4)}</td>
-                  <td className="py-2 px-2 text-[#00E5FF] truncate">{t.category}</td>
-                  <td className="py-2 px-2 text-[#00E5FF] text-right tabular-nums">{range.padStart(4, '0')}</td>
-                  <td className="py-2 px-3 text-[#00E5FF] text-right tabular-nums">{t.alt >= 18000 ? `FL${Math.round(t.alt/100)}` : `${Math.round(t.alt)} FT`}</td>
-                </tr>
-              );
-            })}
+            {trackIds.map(id => (
+              <TrackRow 
+                key={id} 
+                id={id} 
+                isHooked={hookedTrackIds.includes(id)} 
+                toggleHook={toggleHook} 
+                filters={filters} 
+              />
+            ))}
           </tbody>
         </table>
       </div>
@@ -1180,7 +1187,8 @@ export default function App() {
     { id: 'initial-3', time: getZuluTimeStr(-60000), message: 'WCS SET TO TIGHT. WEAPONS HOLD.', type: 'WARN', acknowledged: true },
     { id: 'initial-4', time: getZuluTimeStr(-30000), message: 'INTEL: HEIGHTENED LEVEL OF ENCRYPTED CHATTER DETECTED IN SECTOR', type: 'WARN', acknowledged: true },
   ]);
-  const [inventory, setInventory] = useState({ pac3: 32, tamir: 120, thaad: 8, cram: 999 });
+  const inventory = useTrackStore(state => state.inventory);
+  const setInventory = useTrackStore(state => state.setInventory);
   const doctrine = useTrackStore(state => state.doctrine);
   const setDoctrine = useTrackStore(state => state.setDoctrine);
   const wcs = useTrackStore(state => state.wcs);
@@ -1196,9 +1204,11 @@ export default function App() {
   const [isPaused, setIsPaused] = useState(false);
   const [splashes, setSplashes] = useState<{ id: string, x: number, y: number, time: number }[]>([]);
   const simTimeRef = useRef(0);
+  const workerRef = useRef<Worker | null>(null);
 
   useEffect(() => {
     nowStore.setPaused(!isGameStarted || isPaused);
+    if (workerRef.current) workerRef.current.postMessage({ type: 'SET_PAUSED', isPaused: !isGameStarted || isPaused, now: nowStore.now });
   }, [isPaused, isGameStarted]);
 
   const incrementInterceptorsFired = useTrackStore(state => state.incrementInterceptorsFired);
@@ -1271,81 +1281,77 @@ export default function App() {
   useEffect(() => {
     if (!isGameStarted) return;
 
-    const reaperTimer = setInterval(() => {
-      if (nowStore.isPaused) return;
-      const now = nowStore.now;
-      const lastSweep = useTrackStore.getState().lastSweepTime;
-      const elapsed = (now - lastSweep) / 1000;
-
-      setTracks(current => {
-        let anyDestroyed = false;
-        let anyInterceptorsRemoved = false;
-        const destroyedIds = new Set<string>();
-
-        // Pre-filter to only tracks that actually have interceptors attached
-        const tracksWithInterceptors = current.filter(t => t.interceptors && t.interceptors.length > 0);
-        if (tracksWithInterceptors.length === 0) return current; // Fast exit
-        
-        const next = current.map(t => {
-          if (!t.interceptors || t.interceptors.length === 0) return t;
-
-          const remainingInterceptors = t.interceptors.filter(i => {
-            const splashTime = i.engagementTime + i.interceptDuration;
-            if (now >= splashTime) {
-              if (i.isPkHit && !destroyedIds.has(t.id)) {
-                destroyedIds.add(t.id);
-                anyDestroyed = true;
-
-                // Track Civilian Shot Down
-                const isHijack = t.id === 'FLT-EK404';
-                const isCivilian = !isHijack && (t.category === 'FW' || t.category === 'RW') && t.type !== 'HOSTILE' && t.spd > 250 && t.alt > 10000;
-                
-                if (isHijack || isCivilian) {
-                    setTimeout(() => {
-                      addLog(`CIVILIAN AIRLINER SHOT DOWN (${t.id}). MASS CASUALTIES.`, 'ALERT');
-                    }, 100);
-                }
-
-                // Visual Splash at interpolated position
-                const rad = t.hdg * (Math.PI / 180);
-                const smoothX = t.x + Math.sin(rad) * ((t.spd / 3600) * elapsed);
-                const smoothY = t.y - Math.cos(rad) * ((t.spd / 3600) * elapsed);
-                
-                setTimeout(() => {
-                  const weaponStats = WEAPON_STATS[i.weapon as keyof typeof WEAPON_STATS];
-                  const costStr = weaponStats.cost >= 1000000 ? `${(weaponStats.cost / 1000000).toFixed(1)}M` : `${Math.round(weaponStats.cost / 1000)}K`;
-                  
-                  setSplashes(prev => [...prev, { id: `live-${t.id}-${Date.now()}`, x: smoothX, y: smoothY, time: Date.now() }]);
-                  addLog(`TRACK ${t.id} SPLASH (${i.shooterId}) [-$${costStr}].`, 'INFO');
-                }, 0);
-              } else if (i.isPkHit === false) {
-                // Visual Miss reporting
-                setTimeout(() => {
-                  addLog(`${i.shooterId} MISSED TRACK ${t.id} (INTERCEPTOR SELF-DESTRUCT).`, 'INFO');
-                }, 0);
-              }
-              anyInterceptorsRemoved = true;
-              return false; // Remove interceptor (it reached its destination)
-            }
-            return true;
-          });
-
-          if (remainingInterceptors.length !== t.interceptors.length) {
-            return { ...t, interceptors: remainingInterceptors };
-          }
-          return t;
-        });
-
-        if (anyDestroyed) {
-          // IMPORTANT: Instantly remove it from the master state array 
-          // so the 3-second radar sweep doesn't register a ground impact
-          return next.filter(t => !destroyedIds.has(t.id));
-        }
-        return anyInterceptorsRemoved ? next : current;
+    
+    if (!workerRef.current) {
+      workerRef.current = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+      workerRef.current.postMessage({
+        type: 'INIT',
+        tracks: useTrackStore.getState().getAllTracks(),
+        wcs: useTrackStore.getState().wcs,
+        doctrine: useTrackStore.getState().doctrine,
+        inventory: useTrackStore.getState().inventory,
+        now: nowStore.now
       });
-    }, 100);
+      
+      workerRef.current.onmessage = (e) => {
+        const msg = e.data;
+        if (msg.type === 'SWEEP_DELTAS' || msg.type === 'REAPER_DELTAS') {
+           useTrackStore.getState().applyTrackDeltas(msg.updatedTracks, msg.removedTrackIds, msg.sweepSimTime || nowStore.now);
+           if (msg.inventory) {
+             useTrackStore.getState().setInventory(msg.inventory);
+           }
+           if (msg.events) {
+             msg.events.forEach((ev: any) => {
+                if (ev.type === 'LOG') addLog(ev.message!, ev.logType);
+                if (ev.type === 'COST') useTrackStore.getState().addDefenseCost(ev.amount!);
+                if (ev.type === 'INTERCEPTOR_FIRED') useTrackStore.getState().incrementInterceptorsFired(ev.weapon);
+                if (ev.type === 'IMPACT') {
+                  const { assetId, trackId, x, y, damage } = ev;
+                  const asset = useTrackStore.getState().assets[assetId];
+                  useTrackStore.getState().addLeaker(assetId);
+                  setSplashes(prev => [...prev, { id: `impact-${Date.now()}-${Math.random()}`, x, y, time: Date.now() }]);
+                  if (asset) addLog(`IMPACT: ${asset.name} STRUCK BY ${trackId}.`, 'ALERT');
+                }
+                if (ev.type === 'SPLASH') {
+                  setSplashes(prev => [...prev, { id: `splash-${Date.now()}-${Math.random()}`, x: ev.x, y: ev.y, time: Date.now() }]);
+                }
+                if (ev.type === 'GROUND_IMPACT') {
+                  const { x, y, trackId, isPopulated, damage } = ev;
+                  if (isPopulated) {
+                    addLog(`WARNING: ${trackId} IMPACTED WITHIN METROPOLITAN AREA.`, 'ALERT');
+                    useTrackStore.getState().addLeaker(undefined);
+                  } else {
+                    addLog(`IMPACT: ${trackId} DETONATED IN UNPOPULATED TERRAIN.`, 'INFO');
+                  }
+                  setSplashes(prev => [...prev, { id: `ground-${Date.now()}-${Math.random()}`, x, y, time: Date.now() }]);
+                }
+                if (ev.type === 'LANDED') {
+                  if (ev.trackId === 'FLT-EK404') addLog(`${ev.trackId} LANDED SECURELY AT DXB. HIJACKERS APPREHENDED.`, 'INFO');
+                  else addLog(`${ev.trackId} LANDED SECURELY.`, 'INFO');
+                }
+                if (ev.type === 'CRASH') {
+                  addLog(`CRITICAL: ${ev.trackId} CRASHED SHORT OF RUNWAY. MASS CASUALTIES.`, 'ALERT');
+                  setSplashes(prev => [...prev, { id: `crash-${Date.now()}-${Math.random()}`, x: ev.x, y: ev.y, time: Date.now(), isCrash: true }]);
+                }
+             });
+           }
+        }
+      };
+    }
+    
+    // We update time occasionally to prevent drift if paused
+    const timeSyncInterval = setInterval(() => {
+       if (workerRef.current) workerRef.current.postMessage({ type: 'UPDATE_TIME', now: nowStore.now });
+    }, 1000);
+    
+    return () => {
+       clearInterval(timeSyncInterval);
+       if (workerRef.current) {
+         workerRef.current.terminate();
+         workerRef.current = null;
+       }
+    };
 
-    return () => clearInterval(reaperTimer);
   }, [isGameStarted, addLog]);
 
   useEffect(() => {
@@ -1364,6 +1370,7 @@ export default function App() {
       if (event) {
         const newTracks = event.generateTracks();
         setTracks(current => [...current, ...newTracks]);
+        if (workerRef.current) workerRef.current.postMessage({ type: 'ADD_TRACKS', tracks: newTracks });
         addLog(event.message, event.type);
         if (event.action) event.action();
 
@@ -1378,573 +1385,11 @@ export default function App() {
       }
     }, 1000);
 
-    const sweepTimer = setInterval(() => {
-      if (nowStore.isPaused) return;
-      const events: { type: 'LOG' | 'COST' | 'AMRAAM_FIRED' | 'IMPACT' | 'GROUND_IMPACT' | 'SPLASH', message?: string, logType?: 'INFO' | 'WARN' | 'ALERT' | 'ACTION', amount?: number, assetId?: string, trackId?: string, x?: number, y?: number, isPopulated?: boolean }[] = [];
-
-      // Physical sim time anchor
-      const sweepSimTime = nowStore.now;
-
-      setTracks(currentTracks => {
-        const lastSweep = useTrackStore.getState().lastSweepTime;
-        const actualElapsedSecs = Math.max(0.1, Math.min((sweepSimTime - lastSweep) / 1000, 5.0)); // Cap to prevent large jumps
-        
-        events.length = 0; // Clear events to prevent duplicates in React Strict Mode double-invocations
-
-        // 1 & 2 & 3. Progress intercepts, Standard movement, and ROE Processor
-        let nextTracks = currentTracks.map(track => {
-          // 1. Progress intercepts (Visual countdown only)
-          let newInterceptors = track.interceptors;
-          if (newInterceptors && newInterceptors.length > 0) {
-            newInterceptors = newInterceptors.map(i => ({
-              ...i,
-              interceptTtl: Math.max(0, i.interceptTtl - actualElapsedSecs)
-            })); 
-          }
-
-          // 2. Standard movement and physics
-          // IMPORTANT: Update position using PREVIOUS speed and heading to perfectly match the extrapolator's visual prediction
-          // This eliminates the 3-second 'jump' when a track accelerates or turns.
-          const initialSpeedFactor = (track.spd / 3600) * actualElapsedSecs;
-          const radOld = track.hdg * (Math.PI / 180);
-          let resX = track.x + Math.sin(radOld) * initialSpeedFactor;
-          let resY = track.y - Math.cos(radOld) * initialSpeedFactor;
-
-          let newSpd = track.spd;
-          let newAlt = track.alt;
-          let newHdg = track.hdg;
-          let newTargetWaypoint = track.targetWaypoint;
-
-          let newFuel = track.fuel;
-
-          if (track.isFighter) {
-            // Dynamic Throttle
-            let targetSpd = 500; // F-16E Desert Falcon Cruise
-            if (track.isRTB) targetSpd = 600;
-            else if (newTargetWaypoint) targetSpd = 1300; // Mach 2.0+ Intercept
-
-            // Smooth speed transition (accel/decel normalized to seconds)
-            const accelRate = 50 * actualElapsedSecs;
-            const decelRate = 30 * actualElapsedSecs;
-            if (newSpd < targetSpd) newSpd = Math.min(targetSpd, newSpd + accelRate);
-            else if (newSpd > targetSpd) newSpd = Math.max(targetSpd, newSpd - decelRate);
-
-            // Scramble climb (Normalized to 30,000 ft/min)
-            if (track.alt < 50000) newAlt = Math.min(50000, track.alt + (500 * actualElapsedSecs));
-
-            // Fuel Consumption (Normalized to actual time)
-            // Approx burn: 13 lbs/sec at cruise, 50 lbs/sec at burner
-            if (newFuel !== undefined) {
-              const burnRatePerSec = newSpd > 600 ? 50 : 13;
-              newFuel = Math.max(0, newFuel - (burnRatePerSec * actualElapsedSecs));
-            }
-
-            // Maneuvering (Turn rate normalized to seconds)
-            if (newTargetWaypoint) {
-              const dx = newTargetWaypoint.x - track.x;
-              const dy = newTargetWaypoint.y - track.y;
-              const dist = Math.sqrt(dx * dx + dy * dy);
-              
-              if (dist > 1.5) {
-                let desiredHdg = Math.atan2(dx, -dy) * (180 / Math.PI);
-                if (desiredHdg < 0) desiredHdg += 360;
-                let hdgDiff = desiredHdg - newHdg;
-                if (hdgDiff > 180) hdgDiff -= 360;
-                if (hdgDiff < -180) hdgDiff += 360;
-                // Max turn rate: 10 degrees per second (Standard rate turn is 3 deg/sec, 10 is aggressive)
-                const turnRate = Math.max(-10 * actualElapsedSecs, Math.min(10 * actualElapsedSecs, hdgDiff));
-                newHdg = (newHdg + turnRate + 360) % 360;
-              } else {
-                if (!track.isRTB) {
-                  if (newTargetWaypoint !== null) {
-                    events.push({ type: 'LOG', message: `${track.id}: On station.`, logType: 'INFO' });
-                  }
-                  newTargetWaypoint = null;
-                  newHdg = (newHdg + (3 * actualElapsedSecs)) % 360; // Slow loiter turn
-                }
-              }
-            } else {
-              newHdg = (newHdg + (3 * actualElapsedSecs)) % 360; // Slow loiter turn
-            }
-          } else {
-            // Dynamic Profiles for Non-Fighter Tracks
-            const distToBattery = calculateRangeSq(track.x, track.y, BATTERY_POS.x, BATTERY_POS.y, track.alt, 0);
-            
-            if (track.id === 'FLT-EK404' || (track.category === 'FW' && track.targetWaypoint && !track.isFighter)) {
-              if (track.id !== 'FLT-EK404' || simTimeRef.current >= 25) {
-                // Landing Profile (Hijack or Normal)
-                const targetX = track.targetWaypoint ? track.targetWaypoint.x : 60; // DXB Airport X
-                const targetY = track.targetWaypoint ? track.targetWaypoint.y : 46; // DXB Airport Y
-                const dx = targetX - track.x;
-                const dy = targetY - track.y;
-                const distToTarget = Math.sqrt(dx * dx + dy * dy);
-                
-                if (distToTarget > 2) {
-                  // Steer towards target (standard turn at 4 deg/sec)
-                  let desiredHdg = Math.atan2(dx, -dy) * (180 / Math.PI);
-                  if (desiredHdg < 0) desiredHdg += 360;
-                  let hdgDiff = desiredHdg - newHdg;
-                  if (hdgDiff > 180) hdgDiff -= 360;
-                  if (hdgDiff < -180) hdgDiff += 360;
-                  
-                  // Force a right turn if the diff is around 180 for hijacked airliner
-                  if (track.id === 'FLT-EK404' && Math.abs(hdgDiff) > 170 && hdgDiff < 0) hdgDiff = -hdgDiff;
-                  
-                  newHdg = (newHdg + Math.max(-4 * actualElapsedSecs, Math.min(4 * actualElapsedSecs, hdgDiff)) + 360) % 360;
-
-                  // Descend to approach altitude (approx 10,000 ft/min dive = ~166 ft/sec)
-                  if (newAlt > 5000) newAlt = Math.max(5000, newAlt - 166 * actualElapsedSecs); 
-                  // Accelerate (only for hijacked FLT-EK404)
-                  if (track.id === 'FLT-EK404' && newSpd < 650) newSpd += 10 * actualElapsedSecs; 
-                } else if (distToTarget > 0.5) {
-                  // Final approach
-                  newAlt = Math.max(1000, newAlt - 500 * actualElapsedSecs);
-                  if (newSpd > 250) newSpd -= 50 * actualElapsedSecs;
-                } else {
-                  // landing
-                  newAlt = Math.max(0, newAlt - 500 * actualElapsedSecs);
-                  if (newSpd > 150) newSpd -= 50 * actualElapsedSecs;
-                  
-                  if (newAlt === 0 && newSpd <= 150) {
-                      newSpd = 0; // stop moving on the ground
-                  }
-                }
-              }
-            } else if (track.category === 'TBM') {
-              // Ballistic Profile: Exospheric cruise, then terminal hypersonic dive
-              const tgtX = track.targetWaypoint ? track.targetWaypoint.x : BATTERY_POS.x;
-              const tgtY = track.targetWaypoint ? track.targetWaypoint.y : BATTERY_POS.y;
-              const distToTarget2D = calculateRangeSq(track.x, track.y, tgtX, tgtY, 0, 0);
-              
-              if (distToTarget2D < 45) {
-                // Terminal phase: Altitude is locked to remaining distance to mathematically guarantee impact
-                newAlt = Math.max(0, (distToTarget2D / 45) * 150000); 
-                if (newSpd < 6000) newSpd += 400 * (actualElapsedSecs / 3.0);
-              } else {
-                // High-altitude ballistic arc bleed
-                newAlt = Math.max(150000, newAlt - 100 * (actualElapsedSecs / 3.0)); 
-              }
-            } else if (track.category === 'CM') {
-              // Cruise Missile: Sea-skimming terrain following with slight jitter
-              newAlt = Math.max(50, 100 + (Math.random() * 40 - 20)); 
-            } else if (track.category === 'ROCKET') {
-              // Rocket Salvo: Ballistic arc scaling with distance
-              const tgtX = track.targetWaypoint ? track.targetWaypoint.x : BATTERY_POS.x;
-              const tgtY = track.targetWaypoint ? track.targetWaypoint.y : BATTERY_POS.y;
-              const distToTarget2D = calculateRangeSq(track.x, track.y, tgtX, tgtY, 0, 0);
-              
-              // Simple robust altitude profile: Apex early, then long descent.
-              // Start descending when 45 NM away.
-              const apogee = 30000;
-              if (distToTarget2D > 45) {
-                 newAlt = apogee;
-              } else {
-                 // Drops ~666ft per 1 NM remaining (30000 / 45)
-                 newAlt = Math.max(0, distToTarget2D * (apogee / 45));
-              }
-            } else if (track.category === 'UAS') {
-              // Drone Swarm: Slight altitude weave, and steer toward target asset
-              newAlt = Math.max(100, track.alt + (Math.random() * 20 - 10));
-              
-              if (track.targetWaypoint) {
-                const desiredHdg = calculateBearing(track.x, track.y, track.targetWaypoint.x, track.targetWaypoint.y);
-                let hdgDiff = desiredHdg - newHdg;
-                if (hdgDiff > 180) hdgDiff -= 360;
-                if (hdgDiff < -180) hdgDiff += 360;
-                // Slow drones turn slowly
-                newHdg = (newHdg + Math.max(-2, Math.min(2, hdgDiff)) * (actualElapsedSecs / 3.0) + 360) % 360;
-              }
-            }
-
-            // Civilian / Assumed Friend Interpolation for ATC Vectors
-            if (track.targetHdg !== undefined) {
-              let hdgDiff = track.targetHdg - newHdg;
-              if (hdgDiff > 180) hdgDiff -= 360;
-              if (hdgDiff < -180) hdgDiff += 360;
-              // Civilian standard rate turn (3 deg/sec)
-              newHdg = (newHdg + Math.max(-3 * actualElapsedSecs, Math.min(3 * actualElapsedSecs, hdgDiff)) + 360) % 360;
-            }
-            if (track.targetSpd !== undefined) {
-              const spdDiff = track.targetSpd - newSpd;
-              // Civilian acceleration/deceleration (~10 knots/sec)
-              newSpd = newSpd + Math.max(-10 * actualElapsedSecs, Math.min(10 * actualElapsedSecs, spdDiff));
-            }
-
-            // Cruise Missile Steering (Guided LACM)
-            if (track.category === 'CM' && track.targetWaypoint) {
-              const desiredHdg = calculateBearing(track.x, track.y, track.targetWaypoint.x, track.targetWaypoint.y);
-              let hdgDiff = desiredHdg - newHdg;
-              if (hdgDiff > 180) hdgDiff -= 360;
-              if (hdgDiff < -180) hdgDiff += 360;
-              // Cruise missiles steer aggressively
-              newHdg = (newHdg + Math.max(-10, Math.min(10, hdgDiff)) * (actualElapsedSecs / 3.0) + 360) % 360;
-            }
-          }
-
-                    const moveFactor = (newSpd / 3600) * actualElapsedSecs;
-                    const radNew = newHdg * (Math.PI / 180);
-                    // Note: We already calculated resX/resY based on pre-sweep velocity for visual continuity.
-                    // However, for certain physics checks (like reaching a waypoint), we might want to check the final projected pos.
-          
-                    // Prevent threats from flying past their target. Stop horizontal motion if they reached it.
-                    if (track.category === 'TBM' || track.category === 'ROCKET' || track.category === 'CM' || track.category === 'UAS') {
-                      const tgtX = track.targetWaypoint ? track.targetWaypoint.x : BATTERY_POS.x;
-                      const tgtY = track.targetWaypoint ? track.targetWaypoint.y : BATTERY_POS.y;
-                      const distToWaypoint = calculateRangeSq(track.x, track.y, tgtX, tgtY, 0, 0); // 2D distance
-                      if (distToWaypoint <= moveFactor) {
-                        resX = tgtX;
-                        resY = tgtY;
-                        newSpd = 0; // Arrest horizontal speed, let it drop/detonate
-                        newAlt = 0; // Force altitude to 0 so it immediately registers as a ground impact
-                      }
-                    }
-          
-                    const isStealthy = track.category === 'UAS' || track.alt < 500;
-                    const rangeToBattery = calculateRangeSq(resX, resY, BATTERY_POS.x, BATTERY_POS.y, newAlt, 0);
-                    
-                    // Radar Horizon calculation (Standard NM formula)
-                    const radarHorizonNm = 1.23 * (Math.sqrt(100) + Math.sqrt(newAlt));
-                    
-                    // Stealth targets have their effective radar cross section reduced, 
-                    // which in this simplified model means they must be closer to be detected.
-                    let detectionRange = radarHorizonNm;
-                    if (isStealthy) {
-                      detectionRange *= 0.45; // 55% reduction in detection range for stealth/low-alt
-                    }
-
-                    const isDetectedByBattery = rangeToBattery <= detectionRange;
-                    let spottedByFighter = false;
-                    
-                    if (!isDetectedByBattery && track.sensor !== 'L16') {
-                      for (const f of currentTracks) {
-                        if (f.isFighter && !f.isRTB) {
-                          const distToFighter = calculateRangeSq(resX, resY, f.x, f.y, newAlt, f.alt);
-                          // Fighter radar has ~40 NM range against typical targets, half that for stealth
-                          // Using squared values: 40^2 = 1600, 20^2 = 400
-                          const fighterDetectRangeSq = isStealthy ? 400 : 1600;
-                          if (distToFighter <= fighterDetectRangeSq) {
-                            spottedByFighter = true;
-                            break;
-                          }
-                        }
-                      }
-                    }
-
-                    const isDetected = track.sensor === 'L16' || isDetectedByBattery || spottedByFighter;
-
-          const newHistory = [{x: track.x, y: track.y}, ...track.history].slice(0, 15);
-          
-          let updatedTrack = { ...track, x: resX, y: resY, history: newHistory, coasting: track.tq <= 2, detected: isDetected, spd: newSpd, alt: newAlt, hdg: newHdg, targetWaypoint: newTargetWaypoint, fuel: newFuel, interceptors: newInterceptors };
-
-          // 3. ROE Processor (Auto-ID)
-          if (updatedTrack.id === 'FLT-EK404' && simTimeRef.current >= 10 && updatedTrack.type !== 'SUSPECT' && updatedTrack.type !== 'HOSTILE') {
-             updatedTrack.type = 'SUSPECT';
-             updatedTrack.threatName = 'HIJACK';
-          }
-
-          if (updatedTrack.type === 'PENDING' || updatedTrack.type === 'UNKNOWN') {
-            if (updatedTrack.category === 'TBM' || updatedTrack.category === 'ROCKET' || updatedTrack.category === 'CM') {
-               updatedTrack.type = 'HOSTILE';
-               updatedTrack.threatName = getThreatName(updatedTrack.category);
-            } else if (updatedTrack.category === 'UAS') {
-              updatedTrack.type = 'SUSPECT';
-              updatedTrack.threatName = 'UAS';
-            }
-          }
-          // Escalate SUSPECT UAS to HOSTILE if they are within 15NM of any asset
-          if (updatedTrack.type === 'SUSPECT' && updatedTrack.category === 'UAS') {
-             for (const asset of DEFENDED_ASSETS) {
-               if (calculateRangeSq(updatedTrack.x, updatedTrack.y, asset.x, asset.y) < 225) { // 15 squared = 225
-                 updatedTrack.type = 'HOSTILE';
-                 break;
-               }
-             }
-          }
-          
-          return updatedTrack;
-        });
-
-        // 4. Fighter AI (VID, Targeting, and Auto-Engagement)
-        nextTracks = processFighters(nextTracks as Track[], events, sweepSimTime) as any;
-
-        // 5, 6, 7. Cleanup RTB, Unified Auto-Engagement, and C-RAM Point Defense
-        const doc = doctrineRef.current;
-        const currentWcs = wcsRef.current;
-        let shotsFiredThisSweep = 0;
-
-        nextTracks = nextTracks.map(t => {
-          let updatedTrack = { ...t };
-          let changed = false;
-
-          // 5. Cleanup and RTB
-          if (updatedTrack.isFighter && !updatedTrack.isRTB) {
-            if (updatedTrack.missilesRemaining === 0) {
-              events.push({ type: 'LOG', message: `${updatedTrack.id}: Winchester. RTB Al Minhad.`, logType: 'INFO' });
-              updatedTrack.isRTB = true;
-              updatedTrack.targetWaypoint = { x: 57.5, y: 62.5 };
-              changed = true;
-            } else if (updatedTrack.fuel !== undefined && updatedTrack.maxFuel !== undefined && updatedTrack.fuel < (updatedTrack.maxFuel * 0.25)) {
-              events.push({ type: 'LOG', message: `${updatedTrack.id}: Bingo fuel. RTB Al Minhad.`, logType: 'INFO' });
-              updatedTrack.isRTB = true;
-              updatedTrack.targetWaypoint = { x: 57.5, y: 62.5 };
-              changed = true;
-            }
-          }
-
-          // 6. Unified Auto-Engagement Doctrine (THAAD / PAC-3 / TAMIR)
-          const isHostile = updatedTrack.type === 'HOSTILE';
-          const isSuspect = updatedTrack.type === 'SUSPECT';
-          const isEngageable = isHostile || (currentWcs === 'FREE' && isSuspect);
-          
-          if (isEngageable) {
-            const existingInterceptors = updatedTrack.interceptors ? updatedTrack.interceptors.filter(i => i.shooterId === 'BATTERY').length : 0;
-            let weaponToUse: 'THAAD' | 'PAC-3' | 'TAMIR' | null = null;
-            let maxSalvo = 1;
-
-            if (updatedTrack.category === 'TBM') {
-              const rngSq = calculateRangeSq(updatedTrack.x, updatedTrack.y, BATTERY_POS.x, BATTERY_POS.y, updatedTrack.alt, 0);
-              // THAAD engages between 40NM and 100NM (1600 and 10000 squared)
-              if (rngSq > 1600 && rngSq <= 10000 && inventoryRef.current.thaad > 0 && doc.thaad > 0) { weaponToUse = 'THAAD'; maxSalvo = doc.thaad; }
-              // PAC-3 engages under 40NM (1600 squared)
-              else if (rngSq <= 1600 && inventoryRef.current.pac3 > 0 && doc.pac3 > 0) { weaponToUse = 'PAC-3'; maxSalvo = doc.pac3; }
-            } else if (updatedTrack.category === 'CM') {
-              const rngSq = calculateRangeSq(updatedTrack.x, updatedTrack.y, BATTERY_POS.x, BATTERY_POS.y, updatedTrack.alt, 0);
-              if (rngSq <= 1600 && inventoryRef.current.pac3 > 0 && doc.pac3 > 0) { weaponToUse = 'PAC-3'; maxSalvo = doc.pac3; }
-              else if (rngSq <= 1225 && inventoryRef.current.tamir > 0 && doc.tamir > 0) { weaponToUse = 'TAMIR'; maxSalvo = doc.tamir; }
-            } else if (updatedTrack.category === 'ROCKET') {
-              const rngSq = calculateRangeSq(updatedTrack.x, updatedTrack.y, BATTERY_POS.x, BATTERY_POS.y, updatedTrack.alt, 0);
-              if (rngSq <= 1225 && inventoryRef.current.tamir > 0 && doc.tamir > 0) { weaponToUse = 'TAMIR'; maxSalvo = doc.tamir; }
-            } else if (updatedTrack.category === 'UAS') {
-              const rngSq = calculateRangeSq(updatedTrack.x, updatedTrack.y, BATTERY_POS.x, BATTERY_POS.y, updatedTrack.alt, 0);
-              if (rngSq <= 1225 && inventoryRef.current.tamir > 0 && doc.tamir > 0) { weaponToUse = 'TAMIR'; maxSalvo = doc.tamir; }
-            }
-
-                        if (weaponToUse && existingInterceptors < maxSalvo) {
-                          const stats = WEAPON_STATS[weaponToUse];
-                          const rngSq = calculateRangeSq(updatedTrack.x, updatedTrack.y, BATTERY_POS.x, BATTERY_POS.y, updatedTrack.alt, 0);
-
-                          if (rngSq <= stats.range * stats.range) {
-                            const shotsToFire = maxSalvo - existingInterceptors;
-
-                            for (let i = 0; i < shotsToFire; i++) {
-                              const missileSpdNmSec = stats.speedMach * MACH_TO_NM_SEC;
-                              const tof = calculateTrueTimeOfFlight(BATTERY_POS, updatedTrack, missileSpdNmSec);
-
-                              // For a double-salvo at the same target, add an extra 2.5 seconds between the two missiles
-                              // so they don't fly perfectly on top of each other.
-                              const targetSalvoStaggerMs = i * 2500;
-                              const shotDelayMs = (shotsFiredThisSweep * 1000) + targetSalvoStaggerMs;
-
-                              shotsFiredThisSweep++;
-                              const interceptTimeSecs = tof + (shotDelayMs / 1000);
-
-                              const maxFlightTime = stats.range / missileSpdNmSec;
-                              let interceptDurationSecs = tof;
-                              let isPkHit = Math.random() <= stats.pk;
-
-                              if (interceptDurationSecs > maxFlightTime) {
-                                interceptDurationSecs = maxFlightTime;
-                                isPkHit = false; // Out of fuel
-                              }
-
-                              const newInterceptor = {
-                                id: `${weaponToUse}-AUTO-${sweepSimTime}-${Math.random()}`,
-                                weapon: weaponToUse,
-                                shooterId: 'BATTERY',
-                                launchPos: { x: BATTERY_POS.x, y: BATTERY_POS.y },
-                                engagementTime: sweepSimTime + shotDelayMs,
-                                interceptDuration: interceptDurationSecs * 1000,
-                                interceptTtl: Math.ceil(interceptDurationSecs),
-                                initialRange: Math.sqrt(rngSq),
-                                isPkHit
-                              };            
-                              const invKey = weaponToUse.toLowerCase().replace('-3', '3') as keyof typeof inventory;
-                              inventoryRef.current[invKey]--;
-                              incrementInterceptorsFired(weaponToUse);
-                              
-                              if (i === 0) {
-                                events.push({ type: 'LOG', message: `AUTO-ENGAGE TRK ${updatedTrack.id} (${weaponToUse} x${shotsToFire})`, logType: 'ACTION' });
-                              }
-                              events.push({ type: 'COST', amount: stats.cost });
-            
-                              updatedTrack.interceptors = [...(updatedTrack.interceptors || []), newInterceptor];
-                              changed = true;
-                            }
-                          }
-                        }            
-                        // 7. Terminal Point Defense (C-RAM / Laser CIWS)
-                        if (doc.cram > 0 && updatedTrack.type === 'HOSTILE' && updatedTrack.category !== 'TBM' && (!updatedTrack.interceptors || !updatedTrack.interceptors.some(i => i.shooterId.startsWith('C-RAM')))) {
-                          for (const asset of DEFENDED_ASSETS) {
-                            if (!asset.hasCram) continue;
-                            const rngToAssetSq = calculateRangeSq(updatedTrack.x, updatedTrack.y, asset.x, asset.y, updatedTrack.alt, 0);
-                            
-                            // C-RAM range is 2.5 NM. 2.5 squared is 6.25.
-                            if (rngToAssetSq <= 6.25) {
-                              const shotDelayMs = (shotsFiredThisSweep * 250); // C-RAM fires fast
-                              shotsFiredThisSweep++;
-            
-                              incrementInterceptorsFired('C-RAM');
-                              events.push({ type: 'LOG', message: `C-RAM (${asset.id}) ENGAGING LEAKER TRK ${updatedTrack.id}`, logType: 'ACTION' });
-                              events.push({ type: 'COST', amount: WEAPON_STATS['C-RAM'].cost });
-            
-                              const missileSpdNmSec = WEAPON_STATS['C-RAM'].speedMach * MACH_TO_NM_SEC;
-                              const tof = calculateTrueTimeOfFlight({x: asset.x, y: asset.y, alt: 0}, updatedTrack, missileSpdNmSec);
-                              
-                              const maxFlightTime = WEAPON_STATS['C-RAM'].range / missileSpdNmSec;
-                              let interceptDurationSecs = tof;
-                              let isPkHit = Math.random() <= WEAPON_STATS['C-RAM'].pk;
-                              
-                              if (interceptDurationSecs > maxFlightTime) {
-                                interceptDurationSecs = maxFlightTime;
-                                isPkHit = false; // Out of range
-                              }
-
-                              const newInterceptor = {
-                                id: `CRAM-${sweepSimTime}-${Math.random()}`, weapon: 'C-RAM' as const, shooterId: `C-RAM (${asset.id})`,
-                                launchPos: { x: asset.x, y: asset.y }, engagementTime: sweepSimTime + shotDelayMs, interceptDuration: interceptDurationSecs * 1000,
-                                interceptTtl: Math.ceil(interceptDurationSecs), initialRange: Math.sqrt(rngToAssetSq), isPkHit
-                              };                  updatedTrack.interceptors = [...(updatedTrack.interceptors || []), newInterceptor];
-                  changed = true;
-                  break; // only one C-RAM engagement per sweep per track needed
-                }
-              }
-            }
-          }
-
-          return changed ? updatedTrack : t;
-        });
-
-        // Sync inventory back to state
-        setInventory({ ...inventoryRef.current });
-
-                                                // 5. Leaker Detection (Impacts on Dubai)
-                                                const impactedTracks: { trackId: string, assetId: string | null, damage: number, x: number, y: number }[] = [];
-                                                nextTracks.forEach(t => {
-                                                  // DO NOT process impacts for tracks that were just destroyed by an interceptor
-                                                  const isDestroyedThisSweep = t.interceptors && t.interceptors.some(i => i.isPkHit && sweepSimTime >= (i.engagementTime + i.interceptDuration));
-                                                  
-                                                  // Special case: FLT-EK404 or UAE-992 landing safely, not a leaker
-                                                  if (!isDestroyedThisSweep && (t.id === 'FLT-EK404' || t.id === 'UAE-992' || t.id === 'BAW-107') && t.alt <= 100) {
-                                                    const targetX = t.targetWaypoint ? t.targetWaypoint.x : (t.id === 'FLT-EK404' ? 60 : BATTERY_POS.x);
-                                                    const targetY = t.targetWaypoint ? t.targetWaypoint.y : (t.id === 'FLT-EK404' ? 46 : BATTERY_POS.y);
-                                                    const distToTarget = calculateRangeSq(t.x, t.y, targetX, targetY);
-                                                    
-                                                    // Only counts as landed if it reached the airport
-                                                    if (distToTarget < 2.0) {
-                                                      impactedTracks.push({ trackId: t.id, assetId: null, damage: 0, x: t.x, y: t.y });
-                                                      events.push({ type: 'LANDED', trackId: t.id } as any);
-                                                      return;
-                                                    } else if (t.id === 'FLT-EK404') {
-                                                      // It crashed short of the runway
-                                                      impactedTracks.push({ trackId: t.id, assetId: null, damage: 100, x: t.x, y: t.y });
-                                                      events.push({ type: 'CRASH', trackId: t.id, x: t.x, y: t.y } as any);
-                                                      return;
-                                                    }
-                                                  }
-
-                                                  if (!isDestroyedThisSweep && (t.type === 'HOSTILE' || t.type === 'SUSPECT')) {
-                                                    let hitAsset = false;
-                                                    for (const assetId in assetsRef.current) {
-                                                      const asset = assetsRef.current[assetId];
-                                                      const dist = calculateRangeSq(t.x, t.y, asset.x, asset.y, t.alt, 0);
-                                                      
-                                                      // 2.5 NM threshold because fast TBMs jump ~3.3NM per 3s sweep
-                                                      // Altitude must also be near ground level to count as an impact
-                                                      if (dist < 2.5 && t.alt < 2000) {
-                                                        let damage = 10; // Default UAS
-                                                        if (t.category === 'TBM') damage = 100;
-                                                        if (t.category === 'CM') damage = 50;
-                                                        if (t.category === 'ROCKET') damage = 20;
-                                
-                                                        impactedTracks.push({ trackId: t.id, assetId: asset.id, damage, x: t.x, y: t.y });
-                                                        events.push({ type: 'IMPACT', assetId: asset.id, damage, trackId: t.id, x: t.x, y: t.y } as any);
-                                                        hitAsset = true;
-                                                        break; // Stop checking other assets for this track
-                                                      }
-                                                    }
-                                
-                                                    // If it reached the ground (or is a CM that reached its target waypoint) and didn't hit a specific asset
-                                                    if (!hitAsset) {
-                                                      const tgtX = t.targetWaypoint ? t.targetWaypoint.x : BATTERY_POS.x;
-                                                      const tgtY = t.targetWaypoint ? t.targetWaypoint.y : BATTERY_POS.y;
-                                                      
-                                                      const isBallisticGroundHit = (t.category === 'TBM' || t.category === 'ROCKET') && t.alt <= 100 && calculateRangeSq(t.x, t.y, tgtX, tgtY, 0, 0) < 2.0;
-                                                      const isSteeredGroundHit = (t.category === 'CM' || t.category === 'UAS') && calculateRangeSq(t.x, t.y, tgtX, tgtY) < 1.0;
-                                                      
-                                                      if (isBallisticGroundHit || isSteeredGroundHit) {
-                                                        let damage = 10; // Default UAS
-                                                        if (t.category === 'TBM') damage = 100;
-                                                        if (t.category === 'CM') damage = 50;
-                                                        if (t.category === 'ROCKET') damage = 20;
-
-                                                        impactedTracks.push({ trackId: t.id, assetId: null, damage, x: t.x, y: t.y });
-                                                        
-                                                        // Mathematically check if it fell within the green "Defended Metro Area" polygon
-                                                        // The center of that polygon is roughly x: 51, y: 54. We'll use a 12 NM radius for the metro area.
-                                                        const distToMetroCenter = calculateRangeSq(t.x, t.y, 51, 54);
-                                                        const isPopulated = distToMetroCenter <= 12;
-
-                                                        events.push({ type: 'GROUND_IMPACT', trackId: t.id, damage, x: t.x, y: t.y, isPopulated } as any);
-                                                      }
-                                                    }
-                                                  }
-                                                });
-                                        
-                                                const impactedTrackIds = new Set(impactedTracks.map(it => it.trackId));                
-                                return nextTracks.filter(t =>
-                                  !impactedTrackIds.has(t.id) &&                  !(t.isFighter && t.isRTB && calculateRangeSq(t.x, t.y, 57.5, 62.5) < 2) &&
-                  t.x >= -100 && t.x <= 200 && t.y >= -100 && t.y <= 200
-                );      }, sweepSimTime);
-
-      events.forEach(e => {
-        if (e.type === 'LOG') addLog(e.message!, e.logType);
-        if (e.type === 'COST') addDefenseCost(e.amount!);
-        if (e.type === 'AMRAAM_FIRED') incrementInterceptorsFired('AMRAAM');
-        if (e.type === 'IMPACT') {
-          const { assetId, trackId, x, y, damage } = e as any;
-          const asset = useTrackStore.getState().assets[assetId];
-          
-          addLeaker(damage, assetId);
-          
-          // Generate a ground splash
-          setSplashes(prev => [...prev, { id: `impact-${Date.now()}-${Math.random()}`, x, y, time: Date.now() }]);
-          
-          addLog(`IMPACT: ${asset.name} STRUCK BY ${trackId}.`, 'ALERT');
-        }
-        if ((e as any).type === 'SPLASH') {
-          // Mid-air intercept splash
-          setSplashes(prev => [...prev, { id: `splash-${Date.now()}-${Math.random()}`, x: (e as any).x, y: (e as any).y, time: Date.now() }]);
-        }
-        if ((e as any).type === 'GROUND_IMPACT') {
-          const { x, y, trackId, isPopulated, damage } = e as any;
-          if (isPopulated) {
-            addLog(`WARNING: ${trackId} IMPACTED WITHIN METROPOLITAN AREA.`, 'ALERT');
-            // We'll also count this as a leaker for the final score, since the goal is to protect the city
-            addLeaker(damage);
-          } else {
-            addLog(`IMPACT: ${trackId} DETONATED IN UNPOPULATED TERRAIN.`, 'INFO');
-          }
-          setSplashes(prev => [...prev, { id: `ground-${Date.now()}-${Math.random()}`, x, y, time: Date.now() }]);
-        }
-        if ((e as any).type === 'LANDED') {
-          const { trackId } = e as any;
-          if (trackId === 'FLT-EK404') {
-             addLog(`${trackId} LANDED SECURELY AT DXB. HIJACKERS APPREHENDED.`, 'INFO');
-          } else {
-             addLog(`${trackId} LANDED SECURELY.`, 'INFO');
-          }
-        }
-        if ((e as any).type === 'CRASH') {
-          const { trackId, x, y } = e as any;
-          addLog(`CRITICAL: ${trackId} CRASHED SHORT OF RUNWAY. MASS CASUALTIES.`, 'ALERT');
-          setSplashes(prev => [...prev, { id: `crash-${Date.now()}-${Math.random()}`, x, y, time: Date.now(), isCrash: true }]);
-        }
-      });
-    }, 3000);
+    
 
     return () => {
             clearInterval(clockTimer);
-            clearInterval(sweepTimer);
+            
           };
         }, [addLog, isGameStarted]);
       
@@ -1976,6 +1421,7 @@ export default function App() {
       setTracks(current => current.map(t => 
         t.id === vectoringTrackId ? { ...t, targetWaypoint: { x: coords.x, y: coords.y }, patrolWaypoint: { x: coords.x, y: coords.y } } : t
       ));
+      if (workerRef.current) workerRef.current.postMessage({ type: 'UPDATE_TRACK', id: vectoringTrackId, updater: { targetWaypoint: { x: coords.x, y: coords.y }, patrolWaypoint: { x: coords.x, y: coords.y } } });
       addLog(`VECTOR COMMAND ISSUED TO ${vectoringTrackId}`, 'ACTION');
       setVectoringTrackId(null);
       return;
@@ -2025,6 +1471,7 @@ export default function App() {
       setTracks(current => current.map(t => 
         t.id === draggingWaypointId ? { ...t, targetWaypoint: coords, patrolWaypoint: coords } : t
       ));
+      if (workerRef.current) workerRef.current.postMessage({ type: 'UPDATE_TRACK', id: draggingWaypointId, updater: { targetWaypoint: coords, patrolWaypoint: coords } });
       return;
     }
 
@@ -2121,6 +1568,7 @@ export default function App() {
             setTracks(current => current.map(t => 
               t.id === vectoringTrackId ? { ...t, targetWaypoint: { x: coords.x, y: coords.y }, patrolWaypoint: { x: coords.x, y: coords.y } } : t
             ));
+            if (workerRef.current) workerRef.current.postMessage({ type: 'UPDATE_TRACK', id: vectoringTrackId, updater: { targetWaypoint: { x: coords.x, y: coords.y }, patrolWaypoint: { x: coords.x, y: coords.y } } });
             addLog(`VECTOR COMMAND ISSUED TO ${vectoringTrackId}`, 'ACTION');
             setVectoringTrackId(null);
             return;
@@ -2257,6 +1705,7 @@ export default function App() {
       // Stagger multiple interrogations for visual effect
       setTimeout(() => {
         setTracks(current => current.map(t => t.id === id ? { ...t, isInterrogating: true } : t));
+        if (workerRef.current) workerRef.current.postMessage({ type: 'UPDATE_TRACK', id, updater: { isInterrogating: true } });
         addLog(`INTERROGATING TRK ${id}...`, 'ACTION');
 
         setTimeout(() => {
@@ -2287,6 +1736,7 @@ export default function App() {
           setTracks(currentTracks => currentTracks.map(t => {
             if (t.id !== id) return t;
             let update = { ...t, iffInterrogated: true, isInterrogating: false };
+            if (workerRef.current) workerRef.current.postMessage({ type: 'UPDATE_TRACK', id, updater: update });
             if (t.type === 'HOSTILE' || t.type === 'FRIEND' || t.type === 'ASSUMED_FRIEND') return update;
             if (isHijack) return { ...update, type: 'SUSPECT', threatName: 'HIJACK' };
             if (isSweet) return { ...update, type: 'FRIEND' };
@@ -2417,7 +1867,8 @@ export default function App() {
                initialRange: Math.sqrt(rng), // rng here is squared from earlier check
                isPkHit
              };
-            return { ...t, interceptors: [...(t.interceptors || []), newInterceptor] };
+            if (workerRef.current) workerRef.current.postMessage({ type: 'UPDATE_TRACK', id: t.id, updater: { interceptors: [...(t.interceptors || []), newInterceptor] } });
+             return { ...t, interceptors: [...(t.interceptors || []), newInterceptor] };
           }
           return t;
         }));
@@ -2438,11 +1889,26 @@ export default function App() {
 
   useEffect(() => {
     unackAlertsRef.current = unackAlerts;
-    inventoryRef.current = inventory;
-    doctrineRef.current = doctrine;
-    wcsRef.current = wcs;
+  }, [unackAlerts]);
+
+  useEffect(() => {
     assetsRef.current = assets;
-  }, [unackAlerts, inventory, doctrine, wcs, assets]);
+  }, [assets]);
+
+  useEffect(() => {
+    inventoryRef.current = inventory;
+    if (workerRef.current) workerRef.current.postMessage({ type: 'UPDATE_INVENTORY', inventory });
+  }, [inventory]);
+
+  useEffect(() => {
+    doctrineRef.current = doctrine;
+    if (workerRef.current) workerRef.current.postMessage({ type: 'UPDATE_DOCTRINE', doctrine });
+  }, [doctrine]);
+
+  useEffect(() => {
+    wcsRef.current = wcs;
+    if (workerRef.current) workerRef.current.postMessage({ type: 'UPDATE_WCS', wcs });
+  }, [wcs]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
