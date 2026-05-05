@@ -1904,7 +1904,7 @@ export default function App() {
           const { assetId, trackId, x, y, damage } = e as any;
           const asset = useTrackStore.getState().assets[assetId];
           
-          addLeaker(damage, assetId);
+          addLeaker(assetId);
           
           // Generate a ground splash
           setSplashes(prev => [...prev, { id: `impact-${Date.now()}-${Math.random()}`, x, y, time: Date.now() }]);
@@ -1916,11 +1916,11 @@ export default function App() {
           setSplashes(prev => [...prev, { id: `splash-${Date.now()}-${Math.random()}`, x: (e as any).x, y: (e as any).y, time: Date.now() }]);
         }
         if ((e as any).type === 'GROUND_IMPACT') {
-          const { x, y, trackId, isPopulated, damage } = e as any;
+          const { x, y, trackId, isPopulated } = e as any;
           if (isPopulated) {
             addLog(`WARNING: ${trackId} IMPACTED WITHIN METROPOLITAN AREA.`, 'ALERT');
             // We'll also count this as a leaker for the final score, since the goal is to protect the city
-            addLeaker(damage);
+            addLeaker();
           } else {
             addLog(`IMPACT: ${trackId} DETONATED IN UNPOPULATED TERRAIN.`, 'INFO');
           }
